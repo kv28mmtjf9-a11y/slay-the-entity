@@ -1,10 +1,12 @@
 export type KillerId = 'kaneki';
 export type ActId = 'act1' | 'act2' | 'act3';
-export type SlotId = 'SELF' | 'BARRIER' | 'MELEE' | 'MID' | 'BACK';
+export type SlotId = 'SELF' | 'BARRIER' | 'MELEE' | 'MID' | 'BACK' | 'ALL';
 export type EnemySlotId = 'MELEE' | 'MID' | 'BACK';
-export type CardType = 'ATTACK' | 'SKILL';
-export type CardRarity = 'BASIC' | 'COMMON' | 'UNCOMMON' | 'RARE';
-export type BorderStyle = 'kagune_crimson' | 'kagune_evolved_gold';
+export type CardType = 'ATTACK' | 'SKILL' | 'STATUS';
+export type CardRarity = 'BASIC' | 'COMMON' | 'UNCOMMON' | 'RARE' | 'STATUS';
+export type BorderStyle = 'kagune_crimson' | 'kagune_evolved_gold' | 'status_curse';
+export type ComboState = 'IDLE_LEFT' | 'COMBO_ENGAGED';
+export type PileKind = 'draw' | 'discard' | 'exhaust' | 'deck';
 
 export type AssetCategory =
   | 'background'
@@ -48,9 +50,18 @@ export interface ActData {
   lore: string;
 }
 
+export interface RelicData {
+  id: string;
+  icon: string;
+  name: string;
+  desc: string;
+}
+
 export interface CardEvolvedData {
   name?: string;
   damage?: number;
+  hits?: number;
+  bleed?: number;
   block?: number;
   healOnHit?: number;
   rangeLabel?: string;
@@ -60,6 +71,7 @@ export interface CardEvolvedData {
 
 export interface CardData {
   id: string;
+  archetype?: string;
   name: string;
   cost: number;
   type: CardType;
@@ -68,18 +80,44 @@ export interface CardData {
   rangeLabel: string;
   targetSlots: SlotId[];
   damage?: number;
+  hits?: number;
+  enragedDamage?: number;
+  enragedHits?: number;
+  bleed?: number;
   block?: number;
+  thorns?: number;
   isDevour?: boolean;
+  isLeap?: boolean;
+  isPull?: boolean;
+  backstabBonus?: number;
+  drawIfEnraged?: number;
   healOnHit?: number;
   hungerGain?: number;
   rcGain?: number;
-  isPull?: boolean;
+  kaguneMark?: boolean;
+  enterEnraged?: number;
+  selfHpCost?: number;
+  energyGain?: number;
+  drawCards?: number;
+  exhaust?: boolean;
+  wallBounceBonus?: number;
+  refundEnergyOnBounce?: number;
+  detonateBleedMult?: number;
+  moriThresholdPct?: number;
+  moriMaxHpGain?: number;
+  cutIn?: boolean;
+  cutInTitle?: string;
+  cutInSub?: string;
   enchantment?: string;
+  onomatopoeia?: string;
+  hitstopFrames?: number;
+  keepComboPosition?: boolean;
   desc: string;
   evolved?: CardEvolvedData;
 }
 
 export interface RuntimeCard extends CardData {
+  uid: string;
   isEvolved: boolean;
 }
 
@@ -91,12 +129,14 @@ export interface KillerData {
   maxHp: number;
   energy: number;
   spriteKey: string;
+  awakenedSpriteKey: string;
   accentColor: string;
   secondaryColor: string;
   borderStyle: BorderStyle;
   mechanicBadge: string;
   passiveDesc: string;
-  hand: CardData[];
+  relics: RelicData[];
+  deck: CardData[];
 }
 
 export interface BarrierData {
@@ -108,6 +148,8 @@ export interface BarrierData {
   statusText: string;
 }
 
+export type EnemyIntentType = 'ATTACK_REPAIR' | 'FLASHLIGHT_BLIND' | 'GENERATOR_BUFF';
+
 export interface EnemyData {
   id: string;
   name: string;
@@ -115,6 +157,8 @@ export interface EnemyData {
   maxHp: number;
   block: number;
   spriteKey: string;
+  intentType: EnemyIntentType;
+  intentDmg: number;
   intent: string;
 }
 
@@ -150,8 +194,18 @@ export interface RuntimeEnemy extends EnemyData {
   slotLabel: string;
   bleed: number;
   vulnerable: number;
+  strength: number;
+  marked: boolean;
   stunned: boolean;
   hitFlash: number;
+}
+
+export interface OfferingSlot {
+  id: string;
+  icon: string;
+  name: string;
+  desc: string;
+  used: boolean;
 }
 
 export interface RuntimeKiller {
@@ -161,13 +215,17 @@ export interface RuntimeKiller {
   energy: number;
   maxEnergy: number;
   block: number;
-  vigor: number;
-  thornsBleed: number;
+  thorns: number;
+  enragedTurns: number;
+  backstabBonus: number;
   hunger: number;
   maxHunger: number;
   rcCells: number;
   rcThreshold: number;
   kakujaAwakened: boolean;
+  comboState: ComboState;
+  comboHits: number;
+  currentX: number;
 }
 
 export interface AssetCounts {

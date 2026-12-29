@@ -1,5 +1,5 @@
 {
-  "version": "2.0.0",
+  "version": "3.0.0",
   "stage": {
     "width": 1280,
     "height": 720,
@@ -32,18 +32,18 @@
     "kaneki_idle": {
       "path": "assets/kaneki/idle.png",
       "category": "killer",
-      "width": 250,
-      "height": 330,
+      "width": 310,
+      "height": 300,
       "anchor": { "x": 0.5, "y": 0.92 },
-      "label": "金木研 (叛神喰種)"
+      "label": "金木研 (獵食待機 A)"
     },
-    "myers_idle": {
-      "path": "assets/myers/idle.png",
+    "kaneki_awakened": {
+      "path": "assets/kaneki/awakened.png",
       "category": "killer",
-      "width": 250,
-      "height": 340,
+      "width": 320,
+      "height": 310,
       "anchor": { "x": 0.5, "y": 0.92 },
-      "label": "Michael Myers (預留測試)"
+      "label": "金木研 (盛怒紅煙覺醒 B)"
     },
     "entity_barrier": {
       "path": "assets/props/entity_spider_barricade.png",
@@ -59,7 +59,7 @@
       "width": 195,
       "height": 275,
       "anchor": { "x": 0.5, "y": 0.92 },
-      "label": "前排・斷鉤狂信盾衛"
+      "label": "斷鉤狂信盾衛"
     },
     "enemy_mid": {
       "path": "assets/enemies/blight_flashlight/idle.png",
@@ -67,7 +67,7 @@
       "width": 185,
       "height": 265,
       "anchor": { "x": 0.5, "y": 0.92 },
-      "label": "中排・黑霧強光傀儡"
+      "label": "黑霧強光傀儡"
     },
     "enemy_back": {
       "path": "assets/enemies/entity_machinist/idle.png",
@@ -75,42 +75,77 @@
       "width": 180,
       "height": 255,
       "anchor": { "x": 0.5, "y": 0.92 },
-      "label": "後排・惡靈發電獻祭師"
+      "label": "惡靈發電獻祭師"
     },
     "card_kagune_lash": {
-      "path": "assets/cards/kaneki_kagune_lash.png",
+      "path": "assets/cards/kaneki_01_pierce.png",
       "category": "card_art",
       "width": 220,
       "height": 140,
-      "label": "鱗赫鞭擊"
+      "label": "鱗赫刺擊"
+    },
+    "card_rinkaku_guard": {
+      "path": "assets/cards/kaneki_02_sidestep.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "黑霧四赫護體"
+    },
+    "card_kagune_leap": {
+      "path": "assets/cards/kaneki_03_leap.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "赫子跳躍"
     },
     "card_devour_bite": {
-      "path": "assets/cards/kaneki_devour_predation.png",
+      "path": "assets/cards/kaneki_04_bite.png",
       "category": "card_art",
       "width": 220,
       "height": 140,
-      "label": "暴食啃噬"
+      "label": "飢渴捕食"
     },
     "card_kagune_pull": {
-      "path": "assets/cards/kaneki_centipede_drag.png",
+      "path": "assets/cards/kaneki_05_pull.png",
       "category": "card_art",
       "width": 220,
       "height": 140,
       "label": "越檻捕食強拽"
     },
-    "card_finger_crack": {
-      "path": "assets/cards/kaneki_finger_crack.png",
+    "card_quad_barrage": {
+      "path": "assets/cards/kaneki_06_barrage.png",
       "category": "card_art",
       "width": 220,
       "height": 140,
-      "label": "扳指飢餓覺醒"
+      "label": "四赫亂舞"
     },
-    "card_rinkaku_guard": {
-      "path": "assets/cards/kaneki_rinkaku_guard.png",
+    "card_wall_slam": {
+      "path": "assets/cards/kaneki_07_wallslam.png",
       "category": "card_art",
       "width": 220,
       "height": 140,
-      "label": "四赫護體"
+      "label": "永世糾纏・壁咚"
+    },
+    "card_finger_crack": {
+      "path": "assets/cards/kaneki_08_1000minus7.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "1000 減 7"
+    },
+    "card_centipede_ult": {
+      "path": "assets/cards/kaneki_09_centipede.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "啪手指・百足暴走"
+    },
+    "card_mori_devour": {
+      "path": "assets/cards/kaneki_10_mori.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "獨眼恐懼・生吞處決"
     }
   }
 }

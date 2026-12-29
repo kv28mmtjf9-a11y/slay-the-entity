@@ -14,6 +14,7 @@ const DEFAULT_MANIFEST_PATH = './assets/asset_manifest.json';
 export class AssetManager {
   private manifest: AssetManifest | null = null;
   private assets = new Map<string, ResolvedAsset>();
+  private optionalUrls = new Map<string, string | null>();
   private forcePlaceholder = false;
   private listeners = new Set<AssetListener>();
   private frameListeners = new Set<FrameListener>();
@@ -45,7 +46,6 @@ export class AssetManager {
     const entries = Object.entries(this.manifest.assets);
     const stamp = bustCache ? `?v=${Date.now()}` : '';
 
-    // Pre-populate placeholders synchronously so UI never waits or breaks
     for (const [key, entry] of entries) {
       const existing = this.assets.get(key);
       const placeholderUrl = existing?.placeholderUrl ?? createComicPlaceholderUrl(key, entry);
@@ -58,11 +58,31 @@ export class AssetManager {
       });
     }
 
-    await Promise.all(entries.map(([key, entry]) => this.probeSingleAsset(key, entry, stamp)));
+    await Promise.all([
+      ...entries.map(([key, entry]) => this.probeSingleAsset(key, entry, stamp)),
+      this.probeOptionalAsset('./assets/kaneki/cutin.png', stamp)
+    ]);
 
     const counts = this.getCounts();
     this.emitChange();
     return counts;
+  }
+
+  private probeOptionalAsset(relativeUrl: string, cacheSuffix: string): Promise<void> {
+    const targetUrl = `${relativeUrl}${cacheSuffix}`;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = (): void => {
+        if (img.naturalWidth > 0) this.optionalUrls.set(relativeUrl, targetUrl);
+        else this.optionalUrls.set(relativeUrl, null);
+        resolve();
+      };
+      img.onerror = (): void => {
+        this.optionalUrls.set(relativeUrl, null);
+        resolve();
+      };
+      img.src = targetUrl;
+    });
   }
 
   private probeSingleAsset(
@@ -107,7 +127,6 @@ export class AssetManager {
       };
 
       img.onerror = (): void => {
-        // Zero uncaught errors: silently fall back to Dark-Comic Silhouette SVG
         finishPlaceholder(`Missing PNG: ${relativeUrl}`);
       };
 
@@ -128,8 +147,9 @@ export class AssetManager {
     return this.forcePlaceholder;
   }
 
-  getManifest(): AssetManifest | null {
-    return this.manifest;
+  getOptionalUrl(relativeUrl: string): string | null {
+    if (this.forcePlaceholder) return null;
+    return this.optionalUrls.get(relativeUrl) ?? null;
   }
 
   getAsset(key: string): ResolvedAsset | undefined {
@@ -138,9 +158,7 @@ export class AssetManager {
 
   getAssetUrl(key: string): string {
     const record = this.assets.get(key);
-    if (!record) {
-      return '';
-    }
+    if (!record) return '';
     if (!this.forcePlaceholder && record.status === 'loaded' && record.realUrl) {
       return record.realUrl;
     }
@@ -152,19 +170,12 @@ export class AssetManager {
     return Boolean(record && record.status === 'loaded' && record.realUrl);
   }
 
-  isShowingRealPng(key: string): boolean {
-    return !this.forcePlaceholder && this.isRealPngLoaded(key);
-  }
-
   getCounts(): AssetCounts {
     let loaded = 0;
     let placeholder = 0;
     for (const record of this.assets.values()) {
-      if (record.status === 'loaded') {
-        loaded += 1;
-      } else {
-        placeholder += 1;
-      }
+      if (record.status === 'loaded') loaded += 1;
+      else placeholder += 1;
     }
     return {
       loaded,
@@ -187,19 +198,12 @@ export class AssetManager {
     }
   }
 
-  // Quantized 12 FPS discrete arcade clock (stepped fighting-game cadence)
   subscribeFrame(listener: FrameListener): () => void {
     this.frameListeners.add(listener);
-    if (this.lastFrame >= 0) {
-      listener(this.lastFrame);
-    }
+    if (this.lastFrame >= 0) listener(this.lastFrame);
     return () => {
       this.frameListeners.delete(listener);
     };
-  }
-
-  getBreathingFps(): number {
-    return this.breathingFps;
   }
 
   startClock(): void {
