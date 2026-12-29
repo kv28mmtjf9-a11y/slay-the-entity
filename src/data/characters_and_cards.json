@@ -1,0 +1,185 @@
+{
+  "acts": [
+    {
+      "id": "act1",
+      "name": "第 I 章：記憶拷問裂隙",
+      "bgKey": "bg_act1_memory",
+      "lore": "鬼神用黑白格拷問室與紅線困住金木研的記憶——斬斷操偶絲線，衝出牢籠！"
+    },
+    {
+      "id": "act2",
+      "name": "第 II 章：斷鉤黑霧處刑廊",
+      "bgKey": "bg_act2_claws",
+      "lore": "踏上懸浮黑霧深淵的生鏽斷鉤長廊，鬼神本體已在風暴後方張開黑曜蛛爪！"
+    },
+    {
+      "id": "act3",
+      "name": "最終章：血肉百眼母巢",
+      "bgKey": "bg_act3_hive",
+      "lore": "殺入鬼神吞噬萬千祭品築成的百眼血肉核心——吞噬邪神，終結獻祭輪迴！"
+    }
+  ],
+  "characters": {
+    "kaneki": {
+      "id": "kaneki",
+      "name": "金木研",
+      "title": "叛神獨眼喰種 • THE GHOUL",
+      "hp": 74,
+      "maxHp": 74,
+      "energy": 3,
+      "spriteKey": "kaneki_idle",
+      "accentColor": "#ff5a1f",
+      "secondaryColor": "#4c0519",
+      "borderStyle": "kagune_crimson",
+      "mechanicBadge": "飢餓度 2/5 • 神力赫包 0/2",
+      "passiveDesc": "【喰種捕食・吞噬進化】以【捕食】牌啃食鬼神爪牙或蛛爪檻可回血並汲取神力赫包；集滿 2 點即令手牌局內蛻變為【半赫者巨刃】！",
+      "hand": [
+        {
+          "id": "kaneki_lash",
+          "name": "鱗赫穿刺",
+          "cost": 1,
+          "type": "ATTACK",
+          "rarity": "BASIC",
+          "artKey": "card_kagune_lash",
+          "rangeLabel": "近戰 / 蛛爪檻",
+          "targetSlots": ["BARRIER", "MELEE"],
+          "damage": 9,
+          "desc": "對蛛爪封鎖檻或 MELEE 前排造成 9 點傷害，附加 2 層【流血】。",
+          "evolved": {
+            "name": "【赫者進化】百足裂神巨刃",
+            "damage": 18,
+            "rangeLabel": "穿透蛛爪檻 • 全前中排",
+            "targetSlots": ["BARRIER", "MELEE", "MID"],
+            "desc": "【已吞噬神力蛻變】無視蛛爪檻阻擋！造成 18 點巨額撕裂傷害並附加 5 層【流血】！"
+          }
+        },
+        {
+          "id": "kaneki_devour",
+          "name": "暴食啃噬鬼神血肉",
+          "cost": 1,
+          "type": "ATTACK",
+          "rarity": "UNCOMMON",
+          "artKey": "card_devour_bite",
+          "rangeLabel": "【捕食】蛛爪檻 / MELEE",
+          "targetSlots": ["BARRIER", "MELEE"],
+          "damage": 11,
+          "isDevour": true,
+          "healOnHit": 6,
+          "rcGain": 1,
+          "enchantment": "殘響 (Glam)",
+          "desc": "【捕食】撕咬目標造成 11 點傷害，回復 6 點生命並奪取 +1【神力赫包】（集滿 2 點觸發全手牌赫者進化）！"
+        },
+        {
+          "id": "kaneki_pull",
+          "name": "越檻捕食強拽",
+          "cost": 1,
+          "type": "ATTACK",
+          "rarity": "UNCOMMON",
+          "artKey": "card_kagune_pull",
+          "rangeLabel": "【捕食】越檻拉扯 • MID / BACK",
+          "targetSlots": ["MID", "BACK"],
+          "damage": 8,
+          "isDevour": true,
+          "healOnHit": 4,
+          "rcGain": 1,
+          "isPull": true,
+          "desc": "【捕食】無視蛛爪檻！刺擊 MID 或 BACK 爪牙造成 8 傷、強拽至 MELEE 前排，回復 4 生命並 +1【神力赫包】！",
+          "evolved": {
+            "name": "【赫者進化】弒神暴食吞天",
+            "damage": 17,
+            "healOnHit": 10,
+            "rangeLabel": "【捕食】越檻處決拉扯 • MID / BACK",
+            "targetSlots": ["MID", "BACK"],
+            "desc": "【已吞噬神力蛻變】強拽後排爪牙至前線造成 17 點重創、回復 10 點生命並令目標【昏迷】！"
+          }
+        },
+        {
+          "id": "kaneki_crack",
+          "name": "扳指・飢餓解放",
+          "cost": 0,
+          "type": "SKILL",
+          "rarity": "UNCOMMON",
+          "artKey": "card_finger_crack",
+          "rangeLabel": "自身覺醒",
+          "targetSlots": ["SELF"],
+          "hungerGain": 2,
+          "rcGain": 1,
+          "desc": "扳響手指拒絕鬼神洗腦！失去 3 生命，獲得 +1 能量、+6【氣勢 Vigor】與 +1【神力赫包】。"
+        },
+        {
+          "id": "kaneki_guard",
+          "name": "四赫交錯護體",
+          "cost": 1,
+          "type": "SKILL",
+          "rarity": "BASIC",
+          "artKey": "card_rinkaku_guard",
+          "rangeLabel": "自身防禦",
+          "targetSlots": ["SELF"],
+          "block": 9,
+          "desc": "獲得 9 點【格擋】；本回合受擊時反彈 4 點流血傷害。",
+          "evolved": {
+            "name": "【赫者進化】不滅獨眼骨甲",
+            "block": 18,
+            "rangeLabel": "神力骨甲防禦",
+            "targetSlots": ["SELF"],
+            "desc": "【已吞噬神力蛻變】獲得 18 點【格擋】、回復 4 點生命並反彈 8 點流血傷害！"
+          }
+        }
+      ]
+    }
+  },
+  "stageEncounter": {
+    "barrier": {
+      "id": "entity_barrier",
+      "name": "惡靈蛛爪封鎖檻",
+      "hp": 45,
+      "maxHp": 45,
+      "spriteKey": "entity_barrier",
+      "statusText": "鬼神降下的黑曜蛛爪檻 • 阻擋一般近戰，可被【捕食】啃食奪取神力！"
+    },
+    "slots": [
+      {
+        "slot": "MELEE",
+        "slotLabel": "MELEE 前排",
+        "x": 760,
+        "enemy": {
+          "id": "hook_zealot",
+          "name": "斷鉤狂信盾衛",
+          "hp": 52,
+          "maxHp": 52,
+          "block": 8,
+          "spriteKey": "enemy_melee",
+          "intent": "🪝 鐵鉤猛擊 9 / 修復蛛爪檻 +8"
+        }
+      },
+      {
+        "slot": "MID",
+        "slotLabel": "MID 中排",
+        "x": 945,
+        "enemy": {
+          "id": "blight_flashlight",
+          "name": "黑霧強光傀儡",
+          "hp": 36,
+          "maxHp": 36,
+          "block": 0,
+          "spriteKey": "enemy_mid",
+          "intent": "🔦 惡靈腐化強光 (致盲干擾 + 7 傷)"
+        }
+      },
+      {
+        "slot": "BACK",
+        "slotLabel": "BACK 後排",
+        "x": 1130,
+        "enemy": {
+          "id": "entity_machinist",
+          "name": "惡靈發電獻祭師",
+          "hp": 28,
+          "maxHp": 28,
+          "block": 0,
+          "spriteKey": "enemy_back",
+          "intent": "⚙️ 獻祭發電機 65% (召喚鬼神蛛爪轟擊)"
+        }
+      }
+    ]
+  }
+}

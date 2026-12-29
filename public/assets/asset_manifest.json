@@ -1,0 +1,116 @@
+{
+  "version": "2.0.0",
+  "stage": {
+    "width": 1280,
+    "height": 720,
+    "groundY": 500,
+    "defaultAnchor": { "x": 0.5, "y": 0.92 },
+    "breathingFps": 12
+  },
+  "assets": {
+    "bg_act1_memory": {
+      "path": "assets/stage/act1_memory_rift.jpg",
+      "category": "background",
+      "width": 1280,
+      "height": 720,
+      "label": "第I章・記憶拷問裂隙"
+    },
+    "bg_act2_claws": {
+      "path": "assets/stage/act2_obsidian_claws.jpg",
+      "category": "background",
+      "width": 1280,
+      "height": 720,
+      "label": "第II章・斷鉤黑霧處刑廊"
+    },
+    "bg_act3_hive": {
+      "path": "assets/stage/act3_flesh_hive.jpg",
+      "category": "background",
+      "width": 1280,
+      "height": 720,
+      "label": "最終章・鬼神血肉母巢"
+    },
+    "kaneki_idle": {
+      "path": "assets/kaneki/idle.png",
+      "category": "killer",
+      "width": 250,
+      "height": 330,
+      "anchor": { "x": 0.5, "y": 0.92 },
+      "label": "金木研 (叛神喰種)"
+    },
+    "myers_idle": {
+      "path": "assets/myers/idle.png",
+      "category": "killer",
+      "width": 250,
+      "height": 340,
+      "anchor": { "x": 0.5, "y": 0.92 },
+      "label": "Michael Myers (預留測試)"
+    },
+    "entity_barrier": {
+      "path": "assets/props/entity_spider_barricade.png",
+      "category": "barrier",
+      "width": 150,
+      "height": 250,
+      "anchor": { "x": 0.5, "y": 0.92 },
+      "label": "惡靈蛛爪封鎖檻"
+    },
+    "enemy_melee": {
+      "path": "assets/enemies/hook_zealot/idle.png",
+      "category": "enemy_melee",
+      "width": 195,
+      "height": 275,
+      "anchor": { "x": 0.5, "y": 0.92 },
+      "label": "前排・斷鉤狂信盾衛"
+    },
+    "enemy_mid": {
+      "path": "assets/enemies/blight_flashlight/idle.png",
+      "category": "enemy_mid",
+      "width": 185,
+      "height": 265,
+      "anchor": { "x": 0.5, "y": 0.92 },
+      "label": "中排・黑霧強光傀儡"
+    },
+    "enemy_back": {
+      "path": "assets/enemies/entity_machinist/idle.png",
+      "category": "enemy_back",
+      "width": 180,
+      "height": 255,
+      "anchor": { "x": 0.5, "y": 0.92 },
+      "label": "後排・惡靈發電獻祭師"
+    },
+    "card_kagune_lash": {
+      "path": "assets/cards/kaneki_kagune_lash.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "鱗赫鞭擊"
+    },
+    "card_devour_bite": {
+      "path": "assets/cards/kaneki_devour_predation.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "暴食啃噬"
+    },
+    "card_kagune_pull": {
+      "path": "assets/cards/kaneki_centipede_drag.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "越檻捕食強拽"
+    },
+    "card_finger_crack": {
+      "path": "assets/cards/kaneki_finger_crack.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "扳指飢餓覺醒"
+    },
+    "card_rinkaku_guard": {
+      "path": "assets/cards/kaneki_rinkaku_guard.png",
+      "category": "card_art",
+      "width": 220,
+      "height": 140,
+      "label": "四赫護體"
+    }
+  }
+}
