@@ -398,8 +398,9 @@ export class SanctumStage {
     const rightGroup = document.createElement('div');
     rightGroup.className = 'top-group';
 
-    this.topDeckEl = document.createElement('button');
-    this.topDeckEl.type = 'button';
+    const deckBtn = document.createElement('button');
+    deckBtn.type = 'button';
+    this.topDeckEl = deckBtn;
     this.topDeckEl.className = 'stat-pill deck-btn';
     this.topDeckEl.title = '查看總牌庫';
     this.topDeckEl.addEventListener('click', (ev) => {
