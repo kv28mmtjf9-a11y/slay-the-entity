@@ -1,3 +1,11 @@
+import {
+  CrtStageCanvas,
+  GROUND_Y,
+  KILLER_IDLE_X,
+  STAGE_H,
+  STAGE_W
+} from '../arcade/CrtStageCanvas';
+import type { CrtMode, GroundTargetInfo, RedStainInfo, TrajectoryArcInfo } from '../arcade/types';
 import { AssetManager } from '../core/AssetManager';
 import type {
   ActData,
@@ -13,13 +21,8 @@ import type {
   RuntimeKiller,
   SlotId
 } from '../types';
-import { getCardFrameSvg, getFallbackCorridorSvg } from './CardFrameSvg';
+import { getCardFrameSvg } from './CardFrameSvg';
 import { createCutInFallbackSvg, createStatusCardPlaceholderUrl } from './ComicPlaceholders';
-
-const STAGE_W = 1280;
-const STAGE_H = 720;
-const GROUND_Y = 492;
-const KILLER_IDLE_X = 220;
 
 const SLOT_X: Record<Exclude<SlotId, 'SELF' | 'ALL'>, number> = {
   BARRIER: 505,
@@ -40,9 +43,6 @@ const ACT_SHORT_LABEL: Record<ActId, string> = {
   act2: '第II章:斷鉤黑霧廊',
   act3: '最終章:血肉母巢'
 };
-
-const BREATHE_Y = [1.0, 1.009, 1.019, 1.028, 1.033, 1.027, 1.017, 1.007, 0.997, 0.992, 0.994, 0.998];
-const BREATHE_X = [1.0, 0.997, 0.993, 0.989, 0.987, 0.99, 0.994, 0.998, 1.002, 1.004, 1.002, 1.001];
 
 const STATUS_BLIND_TEMPLATE: CardData = {
   id: 'status_blind',
@@ -76,12 +76,6 @@ function shuffle<T>(arr: T[]): T[] {
   return out;
 }
 
-interface BreathingTarget {
-  el: HTMLElement;
-  phase: number;
-  amp: number;
-}
-
 export class SanctumStage {
   private root: HTMLElement;
   private data: GameData;
@@ -110,6 +104,8 @@ export class SanctumStage {
   private hoveredCardUid: string | null = null;
   private selectedCardUid: string | null = null;
   private showAnchors = false;
+  private blueprintMode = false;
+  private crtMode: CrtMode = 'strong';
   private openPileModal: PileKind | null = null;
   private toastTimer: number | null = null;
   private stageScale = 1;
@@ -118,8 +114,9 @@ export class SanctumStage {
   // DOM refs
   private viewportEl!: HTMLElement;
   private stageEl!: HTMLElement;
-  private bgImgEl!: HTMLImageElement;
-  private redStainEl!: SVGSVGElement;
+  private stageCanvasEl!: HTMLCanvasElement;
+  private crtStage!: CrtStageCanvas;
+
   private topHpEl!: HTMLElement;
   private topDeckEl!: HTMLElement;
   private offeringsEl!: HTMLElement;
@@ -136,10 +133,8 @@ export class SanctumStage {
   private discardNumEl!: HTMLElement;
   private exhaustNumEl!: HTMLElement;
   private endTurnBtn!: HTMLButtonElement;
-  private unitsLayerEl!: HTMLElement;
+  private unitsHudLayerEl!: HTMLElement;
   private debugOverlayEl!: HTMLElement;
-  private arcOverlayEl!: SVGSVGElement;
-  private vfxLayerEl!: HTMLElement;
   private cutInEl!: HTMLElement;
   private pileModalBackdrop!: HTMLElement;
   private pileModalTitle!: HTMLElement;
@@ -152,9 +147,9 @@ export class SanctumStage {
   private actButtons = new Map<ActId, HTMLButtonElement>();
   private btnAnchors!: HTMLButtonElement;
   private btnSilhouette!: HTMLButtonElement;
+  private btnCrt!: HTMLButtonElement;
   private btnRescan!: HTMLButtonElement;
 
-  private breathingTargets: BreathingTarget[] = [];
   private enemySlotNodes = new Map<string, HTMLElement>();
   private killerSlotNode: HTMLElement | null = null;
   private barrierSlotNode: HTMLElement | null = null;
@@ -166,18 +161,15 @@ export class SanctumStage {
 
     this.resetCombatState(false);
     this.buildShell();
+    this.initCanvasEngine();
     this.bindEvents();
     this.renderAll();
     this.updateScale();
 
     this.assets.onChange((counts) => {
       this.updateAssetCounter(counts);
-      this.refreshImages();
+      this.syncBackdrop();
       this.renderHand();
-    });
-
-    this.assets.subscribeFrame((frame) => {
-      this.onDiscreteFrame(frame);
     });
   }
 
@@ -326,11 +318,12 @@ export class SanctumStage {
     this.openPileModal = null;
 
     if (announce && this.stageEl) {
-      this.stageEl.classList.remove('kakuja-mode', 'enraged-mode');
+      this.stageEl.classList.remove('kakuja-mode', 'enraged-mode', 'camera-zoomed');
       this.victoryOverlay.classList.remove('open');
       this.pileModalBackdrop.classList.remove('open');
+      this.crtStage.resetCamera();
       this.renderAll();
-      this.showToast('♻️ 已重置戰局 — 12 張 3 大流派牌組就緒！');
+      this.showToast('♻️ 已重置戰局 — v4.0 街機動態骨骼就緒！');
     }
   }
 
@@ -348,6 +341,7 @@ export class SanctumStage {
     this.victoryOverlay.classList.remove('open');
     this.selectedCardUid = null;
     this.hoveredCardUid = null;
+    this.crtStage.resetCamera();
     this.renderAll();
     this.showToast(`⚔️ 第 ${this.wave} 波鬼神爪牙降臨！（敵人強化 +${(this.wave - 1) * 25}%）`);
   }
@@ -359,14 +353,27 @@ export class SanctumStage {
     this.viewportEl.className = 'entity-viewport';
 
     this.stageEl = document.createElement('div');
-    this.stageEl.className = 'entity-stage';
+    this.stageEl.className = 'entity-stage crt-strong';
 
-    // Top Bar (StS2 Canonical)
+    // Unified Arcade CRT HTML5 Canvas (1280x720)
+    this.stageCanvasEl = document.createElement('canvas');
+    this.stageCanvasEl.className = 'arcade-canvas';
+    this.stageCanvasEl.width = STAGE_W;
+    this.stageCanvasEl.height = STAGE_H;
+
+    // Subtle curved CRT TV bezel vignette frame overlay
+    const crtBezel = document.createElement('div');
+    crtBezel.className = 'crt-bezel-overlay';
+
+    // Top Bar (StS2 Canonical placement, 90s Marvel Comic-Arcade styling)
     const topBar = document.createElement('header');
     topBar.className = 'top-bar';
 
     const leftGroup = document.createElement('div');
     leftGroup.className = 'top-group';
+    const p1Tag = document.createElement('span');
+    p1Tag.className = 'arcade-p1-tag';
+    p1Tag.textContent = '1P';
     const nameEl = document.createElement('span');
     nameEl.className = 'top-killer-name';
     nameEl.textContent = '金木研';
@@ -380,7 +387,7 @@ export class SanctumStage {
 
     this.offeringsEl = document.createElement('div');
     this.offeringsEl.className = 'offering-slots';
-    leftGroup.append(nameEl, this.topHpEl, goldEl, this.offeringsEl);
+    leftGroup.append(p1Tag, nameEl, this.topHpEl, goldEl, this.offeringsEl);
 
     const midGroup = document.createElement('div');
     midGroup.className = 'top-group';
@@ -408,14 +415,19 @@ export class SanctumStage {
       this.openPile('deck');
     });
 
-    const mapBtn = this.makeBarBtn('🗺️', 'icon-only', () => {
-      const act = this.getActiveAct();
-      this.showToast(`🗺️ 惡靈巨塔：${act.name}（第 ${this.wave} 波）`);
-    });
-    mapBtn.title = '巨塔地圖';
-
     const divider = document.createElement('span');
     divider.className = 'top-divider';
+
+    this.btnCrt = this.makeBarBtn('📺 CRT:濃', 'active', () => {
+      this.crtMode = this.crtMode === 'strong' ? 'light' : 'strong';
+      this.crtStage.setCrtMode(this.crtMode);
+      this.stageEl.classList.toggle('crt-strong', this.crtMode === 'strong');
+      this.stageEl.classList.toggle('crt-light', this.crtMode === 'light');
+      this.btnCrt.textContent = this.crtMode === 'strong' ? '📺 CRT:濃' : '📺 CRT:淡';
+      this.showToast(
+        this.crtMode === 'strong' ? '📺 CRT 復古街機掃描線：濃' : '📺 CRT 復古街機掃描線：淡'
+      );
+    });
 
     this.btnAnchors = this.makeBarBtn('🎯 錨點', '', () => {
       this.showAnchors = !this.showAnchors;
@@ -423,16 +435,17 @@ export class SanctumStage {
       this.stageEl.classList.toggle('show-anchors', this.showAnchors);
     });
 
-    this.btnSilhouette = this.makeBarBtn('🎭 剪影', '', () => {
-      const next = !this.assets.isForcePlaceholder();
-      this.assets.setForcePlaceholder(next);
-      this.btnSilhouette.classList.toggle('active', next);
-      this.showToast(next ? '🎭 剪影佔位 QA 預覽模式 ON' : '🖼️ 正式立繪顯示模式 ON');
+    this.btnSilhouette = this.makeBarBtn('🦴 骨架', '', () => {
+      this.blueprintMode = !this.blueprintMode;
+      this.btnSilhouette.classList.toggle('active', this.blueprintMode);
+      this.crtStage.setBlueprint(this.blueprintMode);
+      this.showToast(this.blueprintMode ? '🦴 骨架 / 碰撞盒檢視 ON' : '🎨 漫畫完稿渲染 ON');
     });
 
-    this.btnRescan = this.makeBarBtn('<span class="btn-icon">🔄</span> 熱替換', '', () => {
+    this.btnRescan = this.makeBarBtn('<span class="btn-icon">🔄</span>', 'icon-only', () => {
       void this.handleRescan();
     });
+    this.btnRescan.title = '熱重掃外部資源';
 
     const btnReset = this.makeBarBtn('♻️ 重置', '', () => this.resetCombatState(true));
 
@@ -441,8 +454,8 @@ export class SanctumStage {
 
     rightGroup.append(
       this.topDeckEl,
-      mapBtn,
       divider,
+      this.btnCrt,
       this.btnAnchors,
       this.btnSilhouette,
       this.btnRescan,
@@ -452,36 +465,7 @@ export class SanctumStage {
 
     topBar.append(leftGroup, midGroup, rightGroup);
 
-    // Backdrop Layer
-    const backdropLayer = document.createElement('div');
-    backdropLayer.className = 'backdrop-layer';
-    backdropLayer.innerHTML = getFallbackCorridorSvg();
-    this.bgImgEl = document.createElement('img');
-    this.bgImgEl.className = 'bg-act-img';
-    this.bgImgEl.alt = '章節背景';
-    const bgScrim = document.createElement('div');
-    bgScrim.className = 'bg-scrim';
-    backdropLayer.append(this.bgImgEl, bgScrim);
-
-    // DBD Dynamic Ground Red Stain Cone Layer
-    this.redStainEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    this.redStainEl.setAttribute('class', 'red-stain-layer');
-    this.redStainEl.setAttribute('viewBox', `0 0 ${STAGE_W} ${STAGE_H}`);
-
-    // Embers
-    const emberLayer = document.createElement('div');
-    emberLayer.className = 'ember-layer';
-    for (let i = 0; i < 18; i += 1) {
-      const ember = document.createElement('span');
-      ember.className = `ember ${i % 3 === 0 ? 'crimson' : ''}`;
-      ember.style.left = `${4 + ((i * 6.9) % 92)}%`;
-      ember.style.bottom = `${(i * 19) % 95}px`;
-      ember.style.animationDuration = `${4.8 + (i % 5) * 1.3}s`;
-      ember.style.animationDelay = `-${(i * 0.7) % 6}s`;
-      emberLayer.appendChild(ember);
-    }
-
-    // Relic Strip (3 Kaneki DBD Add-ons from JSON)
+    // Relic Strip (3 Kaneki DBD Add-ons)
     const relicStrip = document.createElement('div');
     relicStrip.className = 'relic-strip';
     relicStrip.innerHTML = this.data.characters.kaneki.relics
@@ -496,7 +480,7 @@ export class SanctumStage {
       )
       .join('');
 
-    // Turn / Wave / 12F Cadence Pill
+    // Turn / Wave / 12F Cadence Plate
     const cadenceEl = document.createElement('div');
     cadenceEl.className = 'turn-cadence-pill';
     this.turnPillEl = document.createElement('span');
@@ -523,16 +507,11 @@ export class SanctumStage {
     this.toastEl = document.createElement('div');
     this.toastEl.className = 'stage-toast';
 
-    this.arcOverlayEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    this.arcOverlayEl.setAttribute('class', 'arc-overlay');
-    this.arcOverlayEl.setAttribute('viewBox', `0 0 ${STAGE_W} ${STAGE_H}`);
-
-    this.unitsLayerEl = document.createElement('div');
-    this.unitsLayerEl.className = 'units-layer';
+    // Interactive invisible hitboxes + hard-edged comic HUD badges layered above Canvas
+    this.unitsHudLayerEl = document.createElement('div');
+    this.unitsHudLayerEl.className = 'units-layer';
 
     this.debugOverlayEl = this.buildDebugOverlay();
-    this.vfxLayerEl = document.createElement('div');
-    this.vfxLayerEl.className = 'vfx-layer';
 
     this.cutInEl = document.createElement('div');
     this.cutInEl.className = 'cutin-overlay';
@@ -573,7 +552,7 @@ export class SanctumStage {
     drawBtn.className = 'pile-btn';
     this.drawNumEl = document.createElement('span');
     this.drawNumEl.className = 'pile-num';
-    drawBtn.append(document.createTextNode('📚 抽牌堆 '), this.drawNumEl);
+    drawBtn.append(document.createTextNode('📚 抽牌 '), this.drawNumEl);
     drawBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.openPile('draw');
@@ -601,6 +580,7 @@ export class SanctumStage {
     exhaustBtn.type = 'button';
     exhaustBtn.className = 'pile-btn exhaust-btn';
     this.exhaustNumEl = document.createElement('span');
+    this.exhaustNumEl.className = 'pile-num';
     exhaustBtn.append(document.createTextNode('💨 消耗 '), this.exhaustNumEl);
     exhaustBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -612,7 +592,7 @@ export class SanctumStage {
     discardBtn.className = 'pile-btn';
     this.discardNumEl = document.createElement('span');
     this.discardNumEl.className = 'pile-num';
-    discardBtn.append(document.createTextNode('🗑️ 棄牌堆 '), this.discardNumEl);
+    discardBtn.append(document.createTextNode('🗑️ 棄牌 '), this.discardNumEl);
     discardBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       this.openPile('discard');
@@ -646,10 +626,10 @@ export class SanctumStage {
     this.victoryOverlay.className = 'victory-overlay';
     this.victoryOverlay.innerHTML = `
       <div class="victory-box">
-        <div class="victory-title">☠️ 本波鬼神爪牙已全數吞噬！</div>
-        <div class="victory-sub">已保留所有【半赫者進化】與永久最大生命強化</div>
+        <div class="victory-title">☠️ K.O.! 本波爪牙全數吞噬！</div>
+        <div class="victory-sub">保留所有【半赫者進化】與永久最大生命強化</div>
         <div class="victory-actions">
-          <button type="button" class="end-turn-btn" id="btn-next-wave">⚔️ 下一波鬼神爪牙</button>
+          <button type="button" class="end-turn-btn" id="btn-next-wave">⚔️ 下一波挑戰</button>
           <button type="button" class="bar-btn" id="btn-reset-run" style="padding:10px 18px;font-size:13px;">♻️ 重置本局</button>
         </div>
       </div>
@@ -664,23 +644,20 @@ export class SanctumStage {
     );
 
     this.stageEl.append(
-      backdropLayer,
-      this.redStainEl,
-      emberLayer,
+      this.stageCanvasEl,
+      this.unitsHudLayerEl,
+      this.debugOverlayEl,
       relicStrip,
       cadenceEl,
       this.comboCounterEl,
       this.chapterBannerEl,
       this.toastEl,
-      this.arcOverlayEl,
-      this.unitsLayerEl,
-      this.debugOverlayEl,
-      this.vfxLayerEl,
       this.cancelBannerEl,
       handDock,
       bottomLeft,
       bottomRight,
       topBar,
+      crtBezel,
       this.cutInEl,
       this.pileModalBackdrop,
       this.victoryOverlay
@@ -690,12 +667,23 @@ export class SanctumStage {
     this.root.appendChild(this.viewportEl);
   }
 
+  private initCanvasEngine(): void {
+    this.crtStage = new CrtStageCanvas(this.stageCanvasEl);
+    this.crtStage.setCrtMode(this.crtMode);
+    this.crtStage.setOnFrame((frame, zoom) => {
+      this.fpsTextEl.textContent = `12F ${String(frame + 1).padStart(2, '0')}`;
+      this.fpsDotEl.classList.toggle('pulse', frame % 2 === 0);
+      this.stageEl.classList.toggle('camera-zoomed', zoom > 1.09);
+    });
+    this.crtStage.start();
+  }
+
   private buildDebugOverlay(): HTMLElement {
     const overlay = document.createElement('div');
     overlay.className = 'debug-overlay';
     const gLine = document.createElement('div');
     gLine.className = 'debug-ground-line';
-    gLine.innerHTML = `<span class="debug-ground-label">GROUND_Y = ${GROUND_Y}px | ANCHOR = (0.5, 0.92)</span>`;
+    gLine.innerHTML = `<span class="debug-ground-label">GROUND_Y = ${GROUND_Y}px | 2-BONE IK FLOOR LOCK</span>`;
     overlay.appendChild(gLine);
 
     const points = [
@@ -777,8 +765,8 @@ export class SanctumStage {
     for (const [id, btn] of this.actButtons.entries()) {
       btn.classList.toggle('active', id === actId);
     }
-    this.renderBackdrop();
-    this.showToast(`🌌 已切換章節背景：${this.getActiveAct().name}`);
+    this.syncBackdrop();
+    this.showToast(`🌌 已切換舞台背景：${this.getActiveAct().name}`);
   }
 
   private async handleRescan(): Promise<void> {
@@ -787,9 +775,9 @@ export class SanctumStage {
     this.btnRescan.classList.add('spinning');
     const counts = await this.assets.rescanAssets();
     this.updateAssetCounter(counts);
-    this.refreshImages();
+    this.syncBackdrop();
     this.renderHand();
-    this.showToast(`🔄 PNG 熱替換重掃：已載入 ${counts.loaded} ｜ 剪影 ${counts.placeholder}`);
+    this.showToast(`🔄 資源重掃完成：PNG ${counts.loaded} ｜ 佔位 ${counts.placeholder}`);
   }
 
   private renderOfferings(): void {
@@ -818,15 +806,15 @@ export class SanctumStage {
     if (off.id === 'off_rc') {
       ks.energy += 2;
       this.drawCards(2, true);
-      this.spawnFloater(ks.currentX, 240, '+2 能量 / 抽 2 張', 'buff');
-      this.spawnComicSfx(ks.currentX, 290, 'BOOST!');
-      this.triggerFlash('orange');
+      this.crtStage.spawnFloater(ks.currentX, 240, '+2 ENERGY / +2 DRAW', '#fde047', 22);
+      this.crtStage.spawnComicStamp(ks.currentX, 290, 'BOOST!', '#fde047', '#ff5a1f', 1.0);
+      this.crtStage.triggerTint('#ff5a1f', 0.25);
       this.showToast('🩸 使用供品【赫包濃縮液】：+2 能量並抽 2 張牌！');
     } else if (off.id === 'off_blood') {
       const healed = this.healKiller(12);
       ks.rcCells += 1;
-      this.spawnFloater(ks.currentX + 20, 196, '+1 神力赫包', 'rc');
-      this.triggerFlash('crimson');
+      this.crtStage.spawnFloater(ks.currentX + 20, 196, '+1 神力赫包', '#ff5a1f', 22);
+      this.crtStage.triggerTint('#e11d48', 0.28);
       this.showToast(`☠️ 使用供品【黑霧血祭瓶】：回復 ${healed} HP 並 +1 神力赫包！`);
       if (ks.rcCells >= ks.rcThreshold && !ks.kakujaAwakened) {
         await this.triggerKakujaEvolution();
@@ -839,38 +827,30 @@ export class SanctumStage {
     this.renderHand();
   }
 
-  private getKillerActiveSpriteKey(): string {
-    const isAwakenedForm = this.killerState.enragedTurns > 0 || this.killerState.kakujaAwakened;
-    if (isAwakenedForm) {
-      if (this.assets.isForcePlaceholder() || this.assets.isRealPngLoaded('kaneki_awakened')) {
-        return 'kaneki_awakened';
-      }
+  private syncCanvasUnits(): void {
+    const ks = this.killerState;
+    this.stageEl.classList.toggle('enraged-mode', ks.enragedTurns > 0);
+    this.stageEl.classList.toggle('kakuja-mode', ks.kakujaAwakened);
+    if (this.killerSlotNode) {
+      this.killerSlotNode.classList.toggle('combo-engaged', ks.comboState === 'COMBO_ENGAGED');
     }
-    return 'kaneki_idle';
-  }
-
-  private syncKillerSpriteForm(): void {
-    const isAwakenedForm = this.killerState.enragedTurns > 0 || this.killerState.kakujaAwakened;
-    this.stageEl.classList.toggle('enraged-mode', this.killerState.enragedTurns > 0);
-    this.stageEl.classList.toggle('kakuja-mode', this.killerState.kakujaAwakened);
-    if (!this.killerSlotNode) return;
-    this.killerSlotNode.classList.toggle('aura-on', isAwakenedForm);
-    this.killerSlotNode.classList.toggle('combo-engaged', this.killerState.comboState === 'COMBO_ENGAGED');
-    this.killerSlotNode.style.left = `${this.killerState.currentX}px`;
-
-    const key = this.getKillerActiveSpriteKey();
-    const asset = this.assets.getAsset(key);
-    const wrap = this.killerSlotNode.querySelector('.unit-sprite-wrap') as HTMLElement | null;
-    const img = this.killerSlotNode.querySelector('.unit-sprite-img') as HTMLImageElement | null;
-    if (wrap && asset) {
-      wrap.style.width = `${asset.entry.width}px`;
-      wrap.style.height = `${asset.entry.height}px`;
-    }
-    if (img) {
-      img.dataset.assetKey = key;
-      const url = this.assets.getAssetUrl(key);
-      if (url && img.src !== url) img.src = url;
-    }
+    this.crtStage.syncUnits({
+      killerX: ks.currentX,
+      enraged: ks.enragedTurns > 0,
+      kakuja: ks.kakujaAwakened,
+      barrierHp: this.barrierHp,
+      barrierMaxHp: this.barrierMaxHp,
+      enemies: this.enemies.map((e) => ({
+        id: e.id,
+        slot: e.slot,
+        x: SLOT_X[e.slot],
+        hp: e.hp,
+        maxHp: e.maxHp,
+        block: e.block,
+        marked: e.marked,
+        stunned: e.stunned
+      }))
+    });
   }
 
   private drawCards(count: number, announceShuffle = true): void {
@@ -897,7 +877,6 @@ export class SanctumStage {
     this.hoveredCardUid = null;
     this.updateTargetingVisuals();
 
-    // Discard remaining hand
     while (this.hand.length > 0) {
       const c = this.hand.pop();
       if (c) this.discardPile.push(c);
@@ -905,47 +884,45 @@ export class SanctumStage {
     this.renderHand();
     this.syncHudBars();
 
-    // 1000-7 SNAP! ending pose + return to IDLE_LEFT
+    // 1000-7 finger-crack SNAP! retreat back-dash with afterimages to x=220!
     const ks = this.killerState;
-    if (this.killerSlotNode) {
-      this.killerSlotNode.classList.add('snap-pose');
-    }
-    this.spawnComicSfx(ks.currentX, 260, 'SNAP!');
-    this.spawnCrossSpark(ks.currentX + 35, 290, '#fde047', 110);
-    await sleep(360);
-    if (this.killerSlotNode) {
-      this.killerSlotNode.classList.remove('snap-pose');
-    }
+    await this.crtStage.playEndTurnSnap(
+      ks.currentX,
+      ks.enragedTurns > 0,
+      ks.kakujaAwakened
+    );
 
     ks.comboState = 'IDLE_LEFT';
     ks.comboHits = 0;
     ks.currentX = KILLER_IDLE_X;
-    this.syncKillerSpriteForm();
+    this.syncCanvasUnits();
     this.syncComboCounter(false);
-    await sleep(240);
+    await sleep(160);
 
-    // Enemy Turn Intents
+    // Animated Enemy Turn Intents!
     for (const enemy of this.enemies) {
       if (enemy.hp <= 0) continue;
       if (enemy.stunned) {
         enemy.stunned = false;
-        this.spawnFloater(SLOT_X[enemy.slot], 270, '昏迷跳過', 'buff');
+        this.crtStage.spawnFloater(SLOT_X[enemy.slot], 270, '昏迷跳過', '#fde047', 22);
         await sleep(220);
         continue;
       }
+
+      await this.crtStage.playEnemyAttack(enemy.id, enemy.intentType);
 
       if (enemy.intentType === 'ATTACK_REPAIR') {
         const dmg = enemy.intentDmg + enemy.strength;
         this.dealDamageToKiller(dmg, enemy);
         this.barrierHp = Math.min(this.barrierMaxHp, this.barrierHp + 6);
-        this.spawnFloater(SLOT_X.BARRIER, 305, '+6 修檻', 'buff');
-        await sleep(340);
+        this.crtStage.spawnFloater(SLOT_X.BARRIER, 305, '+6 修檻', '#fb923c', 22);
+        await sleep(200);
       } else if (enemy.intentType === 'FLASHLIGHT_BLIND') {
         const dmg = enemy.intentDmg + enemy.strength;
         this.dealDamageToKiller(dmg, enemy);
         this.discardPile.push(this.makeCardInstance(STATUS_BLIND_TEMPLATE, false));
-        this.spawnFloater(SLOT_X[enemy.slot], 240, '塞入《強光致盲》', 'break');
-        await sleep(340);
+        this.crtStage.spawnFloater(SLOT_X[enemy.slot], 240, '塞入《強光致盲》', '#fde047', 20);
+        await sleep(200);
       } else if (enemy.intentType === 'GENERATOR_BUFF') {
         for (const ally of this.enemies) {
           if (ally.hp > 0) {
@@ -953,18 +930,18 @@ export class SanctumStage {
             ally.block += 5;
           }
         }
-        this.spawnFloater(SLOT_X[enemy.slot], 255, '全隊 +2 力量 / +5 盾', 'buff');
-        await sleep(340);
+        this.crtStage.spawnFloater(SLOT_X[enemy.slot], 255, '全隊 +2力量/+5盾', '#fb923c', 20);
+        await sleep(200);
       }
       this.syncUnitHudInPlace();
     }
 
-    // Tick Bleed (深度傷口) — Relic 赤頭蜈蚣 keeps bleed from decaying!
+    // Tick Bleed (Relic 赤頭蜈蚣 keeps bleed from decaying!)
     for (const enemy of this.enemies) {
       if (enemy.hp > 0 && enemy.bleed > 0) {
         this.damageEnemy(enemy, enemy.bleed, true, false);
-        this.spawnFloater(SLOT_X[enemy.slot], 240, `流血 -${enemy.bleed} (不衰減)`, 'dmg');
-        await sleep(200);
+        this.crtStage.spawnFloater(SLOT_X[enemy.slot], 240, `流血 -${enemy.bleed}`, '#fb7185', 22);
+        await sleep(180);
       }
     }
 
@@ -976,7 +953,7 @@ export class SanctumStage {
       return;
     }
 
-    // Start next Player Turn
+    // Next Player Turn
     this.turn += 1;
     ks.energy = ks.maxEnergy;
     ks.block = 0;
@@ -985,12 +962,11 @@ export class SanctumStage {
     if (ks.enragedTurns > 0) ks.enragedTurns -= 1;
 
     this.drawCards(5, true);
-    this.syncKillerSpriteForm();
     this.syncUnitHudInPlace();
     this.renderHand();
     this.isBusy = false;
     this.endTurnBtn.disabled = false;
-    this.showToast(`🔄 第 ${this.turn} 回合開始 — 能量 3/3，抽滿 ${this.hand.length} 張牌！`);
+    this.showToast(`🔄 TURN ${this.turn} — 能量 3/3，抽滿 ${this.hand.length} 張牌！`);
   }
 
   private dealDamageToKiller(raw: number, attacker: RuntimeEnemy): void {
@@ -1003,44 +979,38 @@ export class SanctumStage {
     }
     if (remaining > 0) {
       ks.hp = Math.max(1, ks.hp - remaining);
-      this.spawnFloater(KILLER_IDLE_X, 275, `-${remaining}`, 'dmg');
-      this.triggerShake('soft');
+      this.crtStage.spawnFloater(KILLER_IDLE_X, 275, `-${remaining}`, '#fb7185', 28);
+      this.crtStage.triggerShake(10);
     } else {
-      this.spawnFloater(KILLER_IDLE_X, 275, 'BLOCKED!', 'buff');
+      this.crtStage.spawnFloater(KILLER_IDLE_X, 275, 'BLOCKED!', '#7dd3fc', 24);
     }
     if (ks.thorns > 0 && attacker.hp > 0) {
       this.damageEnemy(attacker, ks.thorns, true, false);
       attacker.bleed += 2;
-      this.spawnFloater(SLOT_X[attacker.slot], 275, `反刺 -${ks.thorns}`, 'dmg');
+      this.crtStage.spawnFloater(SLOT_X[attacker.slot], 275, `反刺 -${ks.thorns}`, '#fde047', 22);
     }
   }
 
   private updateAssetCounter(counts: AssetCounts): void {
-    this.assetCountEl.innerHTML = `<span class="count-png">PNG ${counts.loaded}</span><span>|</span><span class="count-ph">剪影 ${counts.placeholder}</span>`;
+    this.assetCountEl.innerHTML = `<span class="count-png">PNG ${counts.loaded}</span><span>|</span><span class="count-ph">CANVAS v4</span>`;
   }
 
   private renderAll(): void {
-    this.renderBackdrop();
+    this.syncBackdrop();
     this.renderOfferings();
     this.syncHudBars();
-    this.rebuildUnits();
-    this.syncKillerSpriteForm();
+    this.rebuildUnitHudNodes();
+    this.syncCanvasUnits();
     this.syncComboCounter(false);
     this.renderHand();
     this.updateAssetCounter(this.assets.getCounts());
     this.updateTargetingVisuals();
   }
 
-  private renderBackdrop(): void {
+  private syncBackdrop(): void {
     const act = this.getActiveAct();
     const url = this.assets.getAssetUrl(act.bgKey);
-    if (url) {
-      this.bgImgEl.src = url;
-      this.bgImgEl.className = 'bg-act-img visible';
-    } else {
-      this.bgImgEl.removeAttribute('src');
-      this.bgImgEl.className = 'bg-act-img';
-    }
+    this.crtStage.setBackgroundUrl(url);
     this.chapterBannerEl.innerHTML = `
       <div class="chapter-title">${act.name}</div>
       <div class="chapter-lore">${act.lore}</div>
@@ -1049,8 +1019,9 @@ export class SanctumStage {
 
   private syncHudBars(): void {
     const ks = this.killerState;
-    this.topHpEl.textContent = `❤️ ${ks.hp}/${ks.maxHp}`;
-    const totalDeck = this.drawPile.length + this.hand.length + this.discardPile.length + this.exhaustPile.length;
+    this.topHpEl.textContent = `HP ${ks.hp}/${ks.maxHp}`;
+    const totalDeck =
+      this.drawPile.length + this.hand.length + this.discardPile.length + this.exhaustPile.length;
     this.topDeckEl.textContent = `🃏 ${totalDeck}`;
     this.turnPillEl.textContent = `WAVE ${this.wave} • TURN ${this.turn}`;
     this.energyValEl.textContent = `${ks.energy}/${ks.maxEnergy}`;
@@ -1095,76 +1066,48 @@ export class SanctumStage {
     }
   }
 
-  private rebuildUnits(): void {
-    this.unitsLayerEl.innerHTML = '';
-    this.breathingTargets = [];
+  private rebuildUnitHudNodes(): void {
+    this.unitsHudLayerEl.innerHTML = '';
     this.enemySlotNodes.clear();
 
-    const spriteKey = this.getKillerActiveSpriteKey();
-    const kEntry = this.assets.getAsset(spriteKey)?.entry;
-    const kw = kEntry?.width ?? 310;
-    const kh = kEntry?.height ?? 300;
-
+    // Player HUD bar + hitbox
     const kNode = document.createElement('div');
     kNode.className = 'unit-slot role-killer';
     kNode.style.left = `${this.killerState.currentX}px`;
     kNode.innerHTML = `
-      <div class="ghoul-aura"></div>
-      <div class="slot-plate"></div>
-      <div class="unit-sprite-wrap" style="width:${kw}px;height:${kh}px;">
-        <div class="unit-sprite-anim">
-          <img class="unit-sprite-img" data-asset-key="${spriteKey}" src="${this.assets.getAssetUrl(spriteKey)}" alt="金木研" />
-        </div>
-      </div>
-      <div class="unit-hud-bar" style="width:170px;">
+      <div class="unit-hud-bar" style="width:168px;">
         <div class="unit-label-row">
           <span>金木研</span>
-          <span class="slot-tag">PLAYER</span>
+          <span class="slot-tag">1P</span>
         </div>
         <div class="hp-track">
           <div class="hp-fill killer-hp" style="width:${this.hpPct(this.killerState.hp, this.killerState.maxHp)}%"></div>
-          <div class="hp-text">HP ${this.killerState.hp} / ${this.killerState.maxHp}</div>
+          <div class="hp-text">HP ${this.killerState.hp}/${this.killerState.maxHp}</div>
         </div>
         <div class="unit-mini-statuses">${this.buildKillerStatusPills()}</div>
       </div>
     `;
-    this.unitsLayerEl.appendChild(kNode);
+    this.unitsHudLayerEl.appendChild(kNode);
     this.killerSlotNode = kNode;
-    this.breathingTargets.push({
-      el: kNode.querySelector('.unit-sprite-anim') as HTMLElement,
-      phase: 0,
-      amp: 1.05
-    });
 
+    // Barrier HUD bar + click hitbox
     const bData = this.data.stageEncounter.barrier;
-    const bEntry = this.assets.getAsset(bData.spriteKey)?.entry;
-    const bw = bEntry?.width ?? 150;
-    const bh = bEntry?.height ?? 250;
     const bNode = document.createElement('div');
     bNode.className = `unit-slot role-barrier ${this.barrierHp <= 0 ? 'barrier-broken' : ''}`;
     bNode.dataset.slot = 'BARRIER';
     bNode.style.left = `${SLOT_X.BARRIER}px`;
     bNode.innerHTML = `
-      <div class="slot-plate"></div>
+      <div class="unit-hitbox" style="width:136px;height:218px;"></div>
       <div class="target-reticle-badge">點擊攻擊</div>
       <div class="broken-stamp">封鎖檻已碎裂</div>
-      <div class="unit-sprite-wrap" style="width:${bw}px;height:${bh}px;">
-        <div class="unit-sprite-anim">
-          <img class="unit-sprite-img" data-asset-key="${bData.spriteKey}" src="${this.assets.getAssetUrl(bData.spriteKey)}" alt="${bData.name}" />
-          <svg class="barrier-rune-overlay" viewBox="0 0 160 160" aria-hidden="true">
-            <path d="M12 44 L148 116 M148 44 L12 116" stroke="#ff5a1f" stroke-width="2.5" stroke-dasharray="6 5" opacity="0.7"/>
-            <circle cx="80" cy="80" r="34" fill="none" stroke="#fb923c" stroke-width="2" stroke-dasharray="10 6" opacity="0.82"/>
-          </svg>
-        </div>
-      </div>
-      <div class="unit-hud-bar" style="width:148px;">
+      <div class="unit-hud-bar" style="width:146px;">
         <div class="unit-label-row">
           <span>${bData.name}</span>
-          <span class="slot-tag">BARRIER</span>
+          <span class="slot-tag">檻</span>
         </div>
         <div class="hp-track">
           <div class="hp-fill barrier-hp" style="width:${this.hpPct(this.barrierHp, this.barrierMaxHp)}%"></div>
-          <div class="hp-text">${this.barrierHp > 0 ? `${this.barrierHp} / ${this.barrierMaxHp}` : '已碎裂'}</div>
+          <div class="hp-text">${this.barrierHp > 0 ? `${this.barrierHp}/${this.barrierMaxHp}` : '已碎裂'}</div>
         </div>
       </div>
     `;
@@ -1172,36 +1115,40 @@ export class SanctumStage {
       ev.stopPropagation();
       this.handleSlotClick('BARRIER');
     });
-    this.unitsLayerEl.appendChild(bNode);
+    this.unitsHudLayerEl.appendChild(bNode);
     this.barrierSlotNode = bNode;
-    this.breathingTargets.push({
-      el: bNode.querySelector('.unit-sprite-anim') as HTMLElement,
-      phase: 5,
-      amp: 0.25
-    });
 
-    this.enemies.forEach((enemy, idx) => {
-      const eEntry = this.assets.getAsset(enemy.spriteKey)?.entry;
-      const ew = eEntry?.width ?? 190;
-      const eh = eEntry?.height ?? 265;
+    // 3 Enemy HUD bars + click hitboxes
+    for (const enemy of this.enemies) {
       const eNode = document.createElement('div');
       eNode.className = `unit-slot role-enemy ${enemy.hp <= 0 ? 'defeated' : ''}`;
       eNode.dataset.enemyId = enemy.id;
       eNode.dataset.slot = enemy.slot;
       eNode.style.left = `${SLOT_X[enemy.slot]}px`;
-      eNode.innerHTML = this.buildEnemyInnerHtml(enemy, ew, eh);
+      eNode.innerHTML = `
+        <div class="unit-hitbox" style="width:144px;height:224px;"></div>
+        <div class="target-reticle-badge">點擊施放</div>
+        <div class="broken-stamp">${enemy.hp <= 0 ? 'K.O. 已吞噬' : ''}</div>
+        <div class="unit-intent ${enemy.stunned ? 'stunned' : ''}" style="top:-252px;">${enemy.stunned ? '💫 昏迷（跳過）' : enemy.intent}</div>
+        <div class="unit-hud-bar">
+          <div class="unit-label-row">
+            <span>${enemy.name}</span>
+            <span class="slot-tag">${enemy.slot}</span>
+          </div>
+          <div class="hp-track">
+            <div class="hp-fill" style="width:${this.hpPct(enemy.hp, enemy.maxHp)}%"></div>
+            <div class="hp-text">${enemy.hp > 0 ? `${enemy.hp}/${enemy.maxHp}` : 'K.O.'}</div>
+          </div>
+          <div class="unit-mini-statuses">${this.buildEnemyStatusPills(enemy)}</div>
+        </div>
+      `;
       eNode.addEventListener('click', (ev) => {
         ev.stopPropagation();
         this.handleSlotClick(enemy.slot);
       });
-      this.unitsLayerEl.appendChild(eNode);
+      this.unitsHudLayerEl.appendChild(eNode);
       this.enemySlotNodes.set(enemy.id, eNode);
-      this.breathingTargets.push({
-        el: eNode.querySelector('.unit-sprite-anim') as HTMLElement,
-        phase: (idx + 1) * 3,
-        amp: 0.9
-      });
-    });
+    }
   }
 
   private buildKillerStatusPills(): string {
@@ -1214,50 +1161,26 @@ export class SanctumStage {
     return pills.join('');
   }
 
-  private buildEnemyInnerHtml(enemy: RuntimeEnemy, ew: number, eh: number): string {
-    const intentTop = -Math.round(eh * 0.92) - 26;
-    return `
-      <div class="slot-plate"></div>
-      <div class="target-reticle-badge">點擊施放</div>
-      <div class="broken-stamp">${enemy.hp <= 0 ? '已吞噬' : ''}</div>
-      <div class="unit-intent ${enemy.stunned ? 'stunned' : ''}" style="top:${intentTop}px;">${enemy.stunned ? '💫 昏迷（跳過回合）' : enemy.intent}</div>
-      <div class="unit-sprite-wrap" style="width:${ew}px;height:${eh}px;">
-        <div class="unit-sprite-anim">
-          <img class="unit-sprite-img" data-asset-key="${enemy.spriteKey}" src="${this.assets.getAssetUrl(enemy.spriteKey)}" alt="${enemy.name}" />
-        </div>
-      </div>
-      <div class="unit-hud-bar">
-        <div class="unit-label-row">
-          <span>${enemy.name}</span>
-          <span class="slot-tag">${enemy.slot}</span>
-        </div>
-        <div class="hp-track">
-          <div class="hp-fill" style="width:${this.hpPct(enemy.hp, enemy.maxHp)}%"></div>
-          <div class="hp-text">${enemy.hp > 0 ? `${enemy.hp} / ${enemy.maxHp}` : 'DEAD'}</div>
-        </div>
-        <div class="unit-mini-statuses">${this.buildEnemyStatusPills(enemy)}</div>
-      </div>
-    `;
-  }
-
   private buildEnemyStatusPills(enemy: RuntimeEnemy): string {
     const pills: string[] = [];
     if (enemy.block > 0) pills.push(`<span class="mini-pill block">🛡️${enemy.block}</span>`);
     if (enemy.bleed > 0) pills.push(`<span class="mini-pill bleed">🩸${enemy.bleed}</span>`);
-    if (enemy.marked) pills.push(`<span class="mini-pill mark">🎯赫子標記</span>`);
+    if (enemy.marked) pills.push(`<span class="mini-pill mark">🎯標記</span>`);
     if (enemy.strength > 0) pills.push(`<span class="mini-pill str">💪+${enemy.strength}</span>`);
     if (enemy.vulnerable > 0) pills.push(`<span class="mini-pill vuln">🟣重傷${enemy.vulnerable}</span>`);
     return pills.join('');
   }
 
   private syncUnitHudInPlace(): void {
-    this.syncKillerSpriteForm();
+    this.syncCanvasUnits();
     if (this.killerSlotNode) {
+      this.killerSlotNode.style.left = `${this.killerState.currentX}px`;
+      this.killerSlotNode.classList.toggle('combo-engaged', this.killerState.comboState === 'COMBO_ENGAGED');
       const fill = this.killerSlotNode.querySelector('.hp-fill') as HTMLElement | null;
       const txt = this.killerSlotNode.querySelector('.hp-text') as HTMLElement | null;
       const mini = this.killerSlotNode.querySelector('.unit-mini-statuses');
       if (fill) fill.style.width = `${this.hpPct(this.killerState.hp, this.killerState.maxHp)}%`;
-      if (txt) txt.textContent = `HP ${this.killerState.hp} / ${this.killerState.maxHp}`;
+      if (txt) txt.textContent = `HP ${this.killerState.hp}/${this.killerState.maxHp}`;
       if (mini) mini.innerHTML = this.buildKillerStatusPills();
     }
 
@@ -1266,7 +1189,7 @@ export class SanctumStage {
       const fill = this.barrierSlotNode.querySelector('.hp-fill') as HTMLElement | null;
       const txt = this.barrierSlotNode.querySelector('.hp-text') as HTMLElement | null;
       if (fill) fill.style.width = `${this.hpPct(this.barrierHp, this.barrierMaxHp)}%`;
-      if (txt) txt.textContent = this.barrierHp > 0 ? `${this.barrierHp} / ${this.barrierMaxHp}` : '已碎裂';
+      if (txt) txt.textContent = this.barrierHp > 0 ? `${this.barrierHp}/${this.barrierMaxHp}` : '已碎裂';
     }
 
     for (const enemy of this.enemies) {
@@ -1275,41 +1198,24 @@ export class SanctumStage {
       node.style.left = `${SLOT_X[enemy.slot]}px`;
       node.dataset.slot = enemy.slot;
       node.classList.toggle('defeated', enemy.hp <= 0);
-
       const tag = node.querySelector('.slot-tag');
       if (tag) tag.textContent = enemy.slot;
-
       const fill = node.querySelector('.hp-fill') as HTMLElement | null;
       const txt = node.querySelector('.hp-text') as HTMLElement | null;
       if (fill) fill.style.width = `${this.hpPct(enemy.hp, enemy.maxHp)}%`;
-      if (txt) txt.textContent = enemy.hp > 0 ? `${enemy.hp} / ${enemy.maxHp}` : 'DEAD';
-
+      if (txt) txt.textContent = enemy.hp > 0 ? `${enemy.hp}/${enemy.maxHp}` : 'K.O.';
       const stamp = node.querySelector('.broken-stamp');
-      if (stamp) stamp.textContent = enemy.hp <= 0 ? '已吞噬' : '';
-
+      if (stamp) stamp.textContent = enemy.hp <= 0 ? 'K.O. 已吞噬' : '';
       const intentEl = node.querySelector('.unit-intent');
       if (intentEl) {
         intentEl.classList.toggle('stunned', enemy.stunned);
-        intentEl.textContent = enemy.stunned ? '💫 昏迷（跳過回合）' : enemy.intent;
+        intentEl.textContent = enemy.stunned ? '💫 昏迷（跳過）' : enemy.intent;
       }
-
       const mini = node.querySelector('.unit-mini-statuses');
       if (mini) mini.innerHTML = this.buildEnemyStatusPills(enemy);
     }
 
     this.syncHudBars();
-  }
-
-  private refreshImages(): void {
-    this.renderBackdrop();
-    this.syncKillerSpriteForm();
-    const imgs = this.unitsLayerEl.querySelectorAll<HTMLImageElement>('img[data-asset-key]');
-    for (const img of imgs) {
-      const key = img.dataset.assetKey;
-      if (!key) continue;
-      const url = this.assets.getAssetUrl(key);
-      if (url && img.src !== url) img.src = url;
-    }
   }
 
   private buildCardElement(card: RuntimeCard, interactive: boolean, idx = 0, total = 1): HTMLElement {
@@ -1476,13 +1382,14 @@ export class SanctumStage {
     }
 
     if (this.selectedCardUid && card) {
-      this.cancelBannerEl.textContent = `已選取「${card.name}」— 請點擊高亮目標格位施放（Esc 取消）`;
+      this.cancelBannerEl.textContent = `已鎖定「${card.name}」— 點擊高亮目標施放（Esc 取消）`;
       this.cancelBannerEl.classList.add('visible');
     } else {
       this.cancelBannerEl.classList.remove('visible');
     }
 
     const isAll = validTargets.includes('ALL');
+    const canvasTargets: GroundTargetInfo[] = [];
 
     if (this.barrierSlotNode) {
       const ok = validTargets.includes('BARRIER');
@@ -1492,10 +1399,15 @@ export class SanctumStage {
       if (bBadge && card) {
         bBadge.textContent = card.isDevour ? '啃食蛛爪檻 +1赫包' : '點擊攻擊';
       }
-    }
-
-    if (this.killerSlotNode) {
-      this.killerSlotNode.classList.toggle('target-valid', validTargets.includes('SELF'));
+      if (ok) {
+        canvasTargets.push({
+          slot: 'BARRIER',
+          x: SLOT_X.BARRIER,
+          valid: true,
+          selected: this.selectedCardUid !== null,
+          isDevour: card?.isDevour
+        });
+      }
     }
 
     for (const enemy of this.enemies) {
@@ -1505,101 +1417,82 @@ export class SanctumStage {
       node.classList.toggle('target-valid', ok);
       node.classList.toggle('targetable', ok && this.selectedCardUid !== null);
       const badge = node.querySelector('.target-reticle-badge');
+      const isMoriReady = Boolean(
+        card?.moriThresholdPct &&
+          enemy.marked &&
+          enemy.hp / enemy.maxHp <= card.moriThresholdPct
+      );
       if (badge && card) {
         if (card.isLeap) badge.textContent = '飛躍繞背！';
         else if (card.isPull) badge.textContent = '強拽至前排！';
-        else if (card.wallBounceBonus) badge.textContent = '壁咚反彈 +8真傷';
-        else if (
-          card.moriThresholdPct &&
-          enemy.marked &&
-          enemy.hp / enemy.maxHp <= card.moriThresholdPct
-        ) {
-          badge.textContent = '☠️ MORI 處決！';
+        else if (card.wallBounceBonus) badge.textContent = '壁咚撞牆 +8真傷';
+        else if (isMoriReady) badge.textContent = '☠️ MORI 處決！';
+        else badge.textContent = isAll ? '點擊全場施放' : '點擊施放';
+      }
+      if (ok) {
+        canvasTargets.push({
+          slot: enemy.slot,
+          x: SLOT_X[enemy.slot],
+          valid: true,
+          selected: this.selectedCardUid !== null,
+          isLeap: card?.isLeap,
+          isPull: card?.isPull,
+          isMoriReady
+        });
+      }
+    }
+
+    let redStain: RedStainInfo | null = null;
+    if (card && (card.isLeap || card.type === 'ATTACK') && validTargets.length > 0) {
+      let maxX = SLOT_X.MELEE;
+      for (const t of validTargets) {
+        if (t === 'ALL' || t === 'BACK') maxX = Math.max(maxX, SLOT_X.BACK + 60);
+        else if (t === 'MID') maxX = Math.max(maxX, SLOT_X.MID + 55);
+        else if (t === 'MELEE') maxX = Math.max(maxX, SLOT_X.MELEE + 55);
+        else if (t === 'BARRIER') maxX = Math.max(maxX, SLOT_X.BARRIER + 40);
+      }
+      redStain = {
+        active: true,
+        fromX: this.killerState.currentX,
+        toX: maxX,
+        color: '#ff5a1f'
+      };
+    }
+
+    const arcs: TrajectoryArcInfo[] = [];
+    if (card && validTargets.length > 0) {
+      const accent = card.isEvolved ? '#fde047' : card.isDevour || card.isLeap ? '#ff5a1f' : '#e11d48';
+      const startX = this.killerState.currentX + 42;
+      const startY = 308;
+      for (const s of validTargets) {
+        if (s === 'SELF') continue;
+        if (s === 'ALL') {
+          for (const e of this.enemies) {
+            if (e.hp > 0) {
+              arcs.push({
+                fromX: startX,
+                fromY: startY,
+                toX: SLOT_X[e.slot],
+                toY: 302,
+                overhead: e.slot === 'MID' || e.slot === 'BACK',
+                color: accent
+              });
+            }
+          }
         } else {
-          badge.textContent = isAll ? '點擊全場施放' : '點擊施放';
+          arcs.push({
+            fromX: startX,
+            fromY: startY,
+            toX: SLOT_X[s],
+            toY: s === 'BARRIER' ? 318 : 302,
+            overhead: s === 'MID' || s === 'BACK',
+            color: accent
+          });
         }
       }
     }
 
-    this.renderRedStain(card, validTargets);
-    this.renderTrajectoryArcs(card, validTargets);
-  }
-
-  private renderRedStain(card: RuntimeCard | null, validTargets: SlotId[]): void {
-    if (!card || (!card.isLeap && card.type !== 'ATTACK') || validTargets.length === 0) {
-      this.redStainEl.innerHTML = '';
-      return;
-    }
-
-    let maxX = SLOT_X.MELEE;
-    for (const t of validTargets) {
-      if (t === 'ALL' || t === 'BACK') maxX = Math.max(maxX, SLOT_X.BACK + 60);
-      else if (t === 'MID') maxX = Math.max(maxX, SLOT_X.MID + 55);
-      else if (t === 'MELEE') maxX = Math.max(maxX, SLOT_X.MELEE + 55);
-      else if (t === 'BARRIER') maxX = Math.max(maxX, SLOT_X.BARRIER + 40);
-    }
-
-    const sx = this.killerState.currentX;
-    this.redStainEl.innerHTML = `
-      <defs>
-        <linearGradient id="stainGrad" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#e11d48" stop-opacity="0.62"/>
-          <stop offset="55%" stop-color="#ff5a1f" stop-opacity="0.32"/>
-          <stop offset="100%" stop-color="#e11d48" stop-opacity="0.06"/>
-        </linearGradient>
-      </defs>
-      <polygon class="red-stain-cone"
-               points="${sx},${GROUND_Y - 6} ${maxX},${GROUND_Y - 46} ${maxX},${GROUND_Y + 42}"
-               fill="url(#stainGrad)" />
-      <line x1="${sx}" y1="${GROUND_Y}" x2="${maxX}" y2="${GROUND_Y}" stroke="#ff5a1f" stroke-width="2" stroke-dasharray="10 6" opacity="0.72"/>
-    `;
-  }
-
-  private renderTrajectoryArcs(card: RuntimeCard | null, validTargets: SlotId[]): void {
-    if (!card || validTargets.length === 0) {
-      this.arcOverlayEl.innerHTML = '';
-      return;
-    }
-
-    const accent = card.isEvolved ? '#fde047' : card.isDevour || card.isLeap ? '#ff5a1f' : '#e11d48';
-    const markerId = 'arrow-entity';
-    const paths: string[] = [];
-    const startX = this.killerState.currentX + 42;
-    const startY = 345;
-
-    const expandedSlots: Exclude<SlotId, 'SELF' | 'ALL'>[] = [];
-    for (const s of validTargets) {
-      if (s === 'SELF') continue;
-      if (s === 'ALL') {
-        for (const e of this.enemies) if (e.hp > 0) expandedSlots.push(e.slot);
-      } else {
-        expandedSlots.push(s);
-      }
-    }
-
-    for (const slot of expandedSlots) {
-      const tx = SLOT_X[slot];
-      const ty = slot === 'BARRIER' ? 355 : 338;
-      const isOverhead = slot === 'MID' || slot === 'BACK';
-      const ctrlY = isOverhead ? 118 : 258;
-      const midX = (startX + tx) / 2;
-
-      paths.push(`
-        <path class="trajectory-path"
-              d="M ${startX} ${startY} Q ${midX} ${ctrlY} ${tx - 10} ${ty}"
-              stroke="${accent}"
-              marker-end="url(#${markerId})" />
-      `);
-    }
-
-    this.arcOverlayEl.innerHTML = `
-      <defs>
-        <marker id="${markerId}" markerWidth="10" markerHeight="10" refX="6" refY="3.5" orient="auto">
-          <polygon points="0 0, 8 3.5, 0 7" fill="${accent}" />
-        </marker>
-      </defs>
-      ${paths.join('')}
-    `;
+    this.crtStage.setTargetingOverlay(canvasTargets, redStain, arcs);
   }
 
   private handleCardClick(card: RuntimeCard): void {
@@ -1673,7 +1566,6 @@ export class SanctumStage {
     this.selectedCardUid = null;
     this.hoveredCardUid = null;
 
-    // Remove from hand -> discard or exhaust
     this.hand = this.hand.filter((c) => c.uid !== card.uid);
     if (card.exhaust) this.exhaustPile.push(card);
     else this.discardPile.push(card);
@@ -1682,227 +1574,219 @@ export class SanctumStage {
     this.renderHand();
     this.syncHudBars();
 
-    // Cut-In Splash for ultimates / Mori!
     if (card.cutIn) {
       await this.playCutIn(card.cutInTitle ?? card.name, card.cutInSub ?? 'SLAY THE ENTITY!');
     }
 
-    // Dash Combo Cancel forward if keepComboPosition
+    const killerStartX = ks.currentX;
+    let killerEndX = killerStartX;
     if (card.keepComboPosition && slot !== 'SELF') {
-      const targetSlot: Exclude<SlotId, 'SELF' | 'ALL'> =
-        slot === 'ALL' ? 'MELEE' : slot;
-      const targetX = SLOT_X[targetSlot];
-      ks.currentX = Math.max(KILLER_IDLE_X, Math.min(990, targetX - (targetSlot === 'BARRIER' ? 100 : 120)));
+      const targetSlot: Exclude<SlotId, 'SELF' | 'ALL'> = slot === 'ALL' ? 'MELEE' : slot;
+      killerEndX = Math.max(
+        KILLER_IDLE_X,
+        Math.min(960, SLOT_X[targetSlot] - (targetSlot === 'BARRIER' ? 140 : 120))
+      );
+      if (card.id === 'kaneki_03') killerEndX = Math.max(KILLER_IDLE_X, Math.min(990, SLOT_X[targetSlot] - 115));
+      if (card.id === 'kaneki_04') killerEndX = Math.max(KILLER_IDLE_X, Math.min(960, SLOT_X[targetSlot] - 102));
+      if (card.id === 'kaneki_05') killerEndX = killerStartX; // Yanks from distance!
+      if (card.id === 'kaneki_06') killerEndX = 595;
+      if (card.id === 'kaneki_07') killerEndX = Math.max(KILLER_IDLE_X, Math.min(720, SLOT_X[targetSlot] - 165));
       ks.comboState = 'COMBO_ENGAGED';
-      this.syncKillerSpriteForm();
-      await sleep(140);
     }
 
-    const logs: string[] = [];
-    const hitstopMs = (card.hitstopFrames ?? 0) * 16;
-
-    // 1. STATUS clear card
-    if (card.type === 'STATUS') {
-      this.spawnComicSfx(ks.currentX, 280, 'CLEAR!');
-      logs.push('已消耗《惡靈強光致盲》');
-    }
-
-    // 2. Self HP cost (1000-7)
-    if (card.selfHpCost && card.selfHpCost > 0) {
-      ks.hp = Math.max(1, ks.hp - card.selfHpCost);
-      this.spawnFloater(ks.currentX, 275, `-${card.selfHpCost} HP`, 'dmg');
-    }
-
-    // 3. Enraged Mode
-    if (card.enterEnraged && card.enterEnraged > 0) {
-      ks.enragedTurns += card.enterEnraged;
-      this.spawnFloater(ks.currentX, 232, `盛怒 +${card.enterEnraged}T`, 'dmg');
-      this.triggerFlash('crimson');
-      this.syncKillerSpriteForm();
-    }
-
-    // 4. Energy Gain & Block & Thorns & Draw
-    if (card.energyGain && card.energyGain > 0) {
-      ks.energy += card.energyGain;
-      this.spawnFloater(ks.currentX, 200, `+${card.energyGain} 能量`, 'buff');
-    }
-    if (card.block && card.block > 0) {
-      ks.block += card.block;
-      this.spawnFloater(ks.currentX, 260, `+${card.block} 格擋`, 'buff');
-    }
-    if (card.thorns && card.thorns > 0) {
-      ks.thorns += card.thorns;
-    }
-    if (card.drawCards && card.drawCards > 0) {
-      this.drawCards(card.drawCards, true);
-    }
-
-    // 5. Leap (kaneki_03)
-    if (card.isLeap) {
-      ks.backstabBonus += card.backstabBonus ?? 5;
-      this.spawnComicSfx(ks.currentX + 60, 260, 'LEAP!');
-      if (ks.enragedTurns > 0) {
-        if (card.drawIfEnraged) this.drawCards(card.drawIfEnraged, true);
-        // Relic 虹彩眼罩: shatter barrier + 8 shockwave damage to all enemies
-        if (this.barrierHp > 0) this.damageBarrier(this.barrierHp);
-        for (const e of this.enemies) {
-          if (e.hp > 0) {
-            this.damageEnemy(e, 8, true, true);
-            this.spawnCrossSpark(SLOT_X[e.slot], 335, '#fde047', 96);
-          }
-        }
-        this.spawnComicSfx(SLOT_X.BARRIER, 235, 'SHATTER!');
-        logs.push('👁️ 虹彩眼罩發動！撞碎蛛爪檻並震擊全敵 8 真傷！');
-      } else {
-        logs.push(`飛躍繞背！下張攻擊無視護盾 +${card.backstabBonus ?? 5}`);
-      }
-    }
-
-    // 6. Hitstop freeze on impact
-    if (hitstopMs > 0 && slot !== 'SELF') {
-      this.stageEl.classList.add('hitstop-freeze');
-      await sleep(hitstopMs);
-      this.stageEl.classList.remove('hitstop-freeze');
-    }
-
-    // 7. Damage Resolution (ALL / BARRIER / single enemy)
     const isEnraged = ks.enragedTurns > 0;
     const perHitDmg =
       isEnraged && card.enragedDamage !== undefined ? card.enragedDamage : card.damage ?? 0;
     const hits =
       isEnraged && card.enragedHits !== undefined ? card.enragedHits : card.hits ?? 1;
 
-    if (perHitDmg > 0 && slot !== 'SELF') {
-      const pierceShield = ks.backstabBonus > 0;
-      const bonus = ks.backstabBonus;
-      ks.backstabBonus = 0;
+    const targetEnemy = slot !== 'SELF' && slot !== 'BARRIER' && slot !== 'ALL' ? this.findEnemyAt(slot) : undefined;
+    const targetX = slot === 'BARRIER' ? SLOT_X.BARRIER : slot === 'ALL' ? SLOT_X.MID : targetEnemy ? SLOT_X[targetEnemy.slot] : killerStartX;
 
-      if (slot === 'ALL') {
-        if (card.id === 'kaneki_06') {
-          // Quad Barrage: random living enemies
-          for (let h = 0; h < hits; h += 1) {
-            const alive = this.enemies.filter((e) => e.hp > 0);
-            if (alive.length === 0) break;
-            const pick = alive[Math.floor(Math.random() * alive.length)];
-            this.damageEnemy(pick, perHitDmg + (h === 0 ? bonus : 0), pierceShield, true);
-            if (card.bleed) pick.bleed += card.bleed;
-            this.spawnCrossSpark(SLOT_X[pick.slot] + (Math.random() - 0.5) * 40, 320 + (Math.random() - 0.5) * 40, '#e11d48', 84);
-            this.incrementCombo(1);
-            await sleep(65);
+    const logs: string[] = [];
+    const pierceShield = ks.backstabBonus > 0;
+    const bonusBackstab = ks.backstabBonus;
+
+    const livingIds = this.enemies
+      .filter((e) => e.hp > 0)
+      .map((e) => ({ id: e.id, slot: e.slot, x: SLOT_X[e.slot] }));
+
+    // Clear bonus once consumed by an attacking card
+    if (perHitDmg > 0 && slot !== 'SELF') {
+      ks.backstabBonus = 0;
+    }
+
+    // Play the bespoke 2D Canvas skeletal + tentacle + camera choreography!
+    await this.crtStage.playCardChoreography({
+      cardId: card.id,
+      enraged: ks.enragedTurns > 0,
+      kakuja: ks.kakujaAwakened,
+      killerStartX,
+      killerEndX,
+      targetSlot: slot,
+      targetEnemyId: targetEnemy?.id ?? null,
+      targetX,
+      barrierX: SLOT_X.BARRIER,
+      barrierAlive: this.barrierHp > 0,
+      hits,
+      livingEnemyIds: livingIds,
+      onBarrierShatter: () => {
+        if (this.barrierHp > 0) {
+          this.barrierHp = 0;
+          for (const e of this.enemies) {
+            if (e.hp > 0) {
+              e.vulnerable += 2;
+              this.damageEnemy(e, 8, true, true);
+              this.crtStage.spawnCrossSpark(SLOT_X[e.slot], 335, '#fde047', 94);
+            }
           }
-          this.spawnComicSfx(SLOT_X.MID, 230, card.onomatopoeia ?? 'SLASH!');
-          this.triggerShake('hard');
-          logs.push(`${card.name} 穿刺 ${hits} 段`);
-        } else {
-          // AoE 6-hit + Bleed Detonation (啪手指・百足暴走)
-          const alive = this.enemies.filter((e) => e.hp > 0);
-          for (const e of alive) {
-            for (let h = 0; h < hits; h += 1) {
-              this.damageEnemy(e, perHitDmg + (h === 0 ? bonus : 0), true, true);
+          logs.push('👁️ 虹彩眼罩發動！撞碎蛛爪檻並震擊全敵 8 真傷！');
+        }
+      },
+      onPullSwap: () => {
+        if (targetEnemy && targetEnemy.slot !== 'MELEE') {
+          this.swapEnemyToMelee(targetEnemy);
+          this.damageEnemy(targetEnemy, 3, true, true);
+          this.crtStage.spawnFloater(SLOT_X.MELEE, 222, '換位碰撞 -3', '#fb923c', 22);
+          logs.push(`${targetEnemy.name} 被強拽至 MELEE 前排`);
+        }
+      },
+      onHit: (hitIndex, hitEnemyId) => {
+        if (card.type === 'STATUS') {
+          logs.push('已消耗《惡靈強光致盲》');
+          return;
+        }
+        if (card.id === 'kaneki_02') {
+          if (card.block) ks.block += card.block;
+          if (card.thorns) ks.thorns += card.thorns;
+          this.crtStage.spawnFloater(ks.currentX, 260, `+${card.block ?? 8} 格擋`, '#7dd3fc', 24);
+          logs.push(`黑霧四赫護體 +${card.block ?? 8} 格擋`);
+          return;
+        }
+        if (card.id === 'kaneki_03') {
+          ks.backstabBonus += card.backstabBonus ?? 5;
+          if (ks.enragedTurns > 0 && card.drawIfEnraged) {
+            this.drawCards(card.drawIfEnraged, true);
+          }
+          if (!logs.length) logs.push(`飛躍繞背！下張攻擊無視護盾 +${card.backstabBonus ?? 5}`);
+          return;
+        }
+        if (card.id === 'kaneki_08') {
+          if (card.selfHpCost) {
+            ks.hp = Math.max(1, ks.hp - card.selfHpCost);
+            this.crtStage.spawnFloater(ks.currentX, 275, `-${card.selfHpCost} HP`, '#fb7185', 24);
+          }
+          if (card.enterEnraged) ks.enragedTurns += card.enterEnraged;
+          if (card.energyGain) {
+            ks.energy += card.energyGain;
+            this.crtStage.spawnFloater(ks.currentX, 206, `+${card.energyGain} ENERGY`, '#fde047', 22);
+          }
+          if (card.drawCards) this.drawCards(card.drawCards, true);
+          if (card.rcGain) {
+            ks.rcCells += card.rcGain;
+            this.crtStage.spawnFloater(ks.currentX + 18, 196, `神力赫包 +${card.rcGain}`, '#ff5a1f', 22);
+          }
+          logs.push('1000-7！進入【盛怒】+2能量 抽2牌 +1赫包！');
+          return;
+        }
+        if (slot === 'BARRIER') {
+          this.damageBarrier(perHitDmg + (hitIndex === 0 ? bonusBackstab : 0));
+          this.incrementCombo(1);
+          if (hitIndex === 0 && card.enterEnraged) {
+            ks.enragedTurns += card.enterEnraged;
+          }
+          return;
+        }
+        if (card.id === 'kaneki_06') {
+          const picked = hitEnemyId
+            ? this.enemies.find((e) => e.id === hitEnemyId && e.hp > 0)
+            : this.enemies.find((e) => e.hp > 0);
+          if (picked) {
+            this.damageEnemy(picked, perHitDmg + (hitIndex === 0 ? bonusBackstab : 0), pierceShield, true);
+            if (card.bleed) picked.bleed += card.bleed;
+            this.incrementCombo(1);
+          }
+          return;
+        }
+        if (card.id === 'kaneki_09') {
+          for (const e of this.enemies) {
+            if (e.hp > 0) {
+              this.damageEnemy(e, perHitDmg + (hitIndex === 0 ? bonusBackstab : 0), true, true);
               this.incrementCombo(1);
             }
-            if (card.detonateBleedMult && e.bleed > 0) {
-              const burst = e.bleed * card.detonateBleedMult;
-              this.damageEnemy(e, burst, true, true);
-              this.spawnFloater(SLOT_X[e.slot], 228, `爆流血 -${burst}!`, 'true-dmg');
-            }
-            this.spawnCrossSpark(SLOT_X[e.slot], 335, '#fde047', 120);
           }
-          this.spawnComicSfx(SLOT_X.MID, 225, card.onomatopoeia ?? 'CRACK! 6 HITS!');
-          this.triggerShake('hard');
-          this.triggerFlash('crimson');
-          this.triggerYamoriMaskScream();
-          logs.push(`${card.name} 全場 ${hits} 連斬並雙倍引爆流血！`);
+          if (hitIndex === hits - 1) {
+            for (const e of this.enemies) {
+              if (e.hp > 0 && e.bleed > 0 && card.detonateBleedMult) {
+                const burst = e.bleed * card.detonateBleedMult;
+                this.damageEnemy(e, burst, true, true);
+                this.crtStage.spawnFloater(SLOT_X[e.slot], 224, `爆流血 -${burst}!`, '#fde047', 28);
+              }
+            }
+            this.triggerYamoriMaskScream();
+            logs.push('百足暴走 6 連斬並雙倍引爆全場流血！');
+          }
+          return;
         }
-      } else if (slot === 'BARRIER') {
-        for (let h = 0; h < hits; h += 1) {
-          this.damageBarrier(perHitDmg + (h === 0 ? bonus : 0));
-          this.incrementCombo(1);
-        }
-        this.spawnCrossSpark(SLOT_X.BARRIER, 345, '#ff5a1f', 110);
-        this.spawnComicSfx(SLOT_X.BARRIER, 245, card.onomatopoeia ?? 'PIERCE!');
-        logs.push(`${card.name} 撕咬蛛爪檻`);
-      } else {
-        const enemy = this.findEnemyAt(slot);
-        if (enemy) {
-          const fromSlot = enemy.slot;
+
+        // Single-target attacks (kaneki_01, 04, 05, 07, 10)
+        if (targetEnemy && targetEnemy.hp > 0) {
           const isMoriExec =
             Boolean(card.moriThresholdPct) &&
-            enemy.marked &&
-            enemy.hp / enemy.maxHp <= (card.moriThresholdPct ?? 0.35);
+            targetEnemy.marked &&
+            targetEnemy.hp / targetEnemy.maxHp <= (card.moriThresholdPct ?? 0.35);
 
           if (isMoriExec) {
-            enemy.block = 0;
-            enemy.hp = 0;
+            targetEnemy.block = 0;
+            targetEnemy.hp = 0;
+            this.crtStage.flashEnemy(targetEnemy.id);
             this.incrementCombo(3);
-            this.flashEnemy(enemy);
-            this.spawnCrossSpark(SLOT_X[fromSlot], 325, '#fde047', 148);
-            this.spawnComicSfx(SLOT_X[fromSlot], 225, 'DEVOUR! MORI!');
             ks.maxHp += card.moriMaxHpGain ?? 4;
             ks.hp = Math.min(ks.maxHp, ks.hp + (card.moriMaxHpGain ?? 4));
             this.triggerYamoriMaskScream();
-            this.triggerShake('hard');
-            this.triggerFlash('gold');
-            logs.push(`☠️ MORI 生吞處決 ${enemy.name}！永久 +${card.moriMaxHpGain ?? 4} 最大生命！`);
-          } else {
-            for (let h = 0; h < hits; h += 1) {
-              this.damageEnemy(enemy, perHitDmg + (h === 0 ? bonus : 0), pierceShield, false);
-              this.incrementCombo(1);
-            }
-            if (card.bleed) enemy.bleed += card.bleed;
-            if (card.kaguneMark) enemy.marked = true;
-            this.spawnCrossSpark(SLOT_X[fromSlot], 335, '#fde047', 105);
-            this.spawnComicSfx(SLOT_X[fromSlot], 240, card.onomatopoeia ?? 'SLASH!');
+            logs.push(`☠️ MORI 生吞處決 ${targetEnemy.name}！永久 +${card.moriMaxHpGain ?? 4} 最大生命！`);
+            return;
+          }
 
-            // Pull swap
-            if (card.isPull && fromSlot !== 'MELEE') {
-              this.swapEnemyToMelee(enemy);
-              this.damageEnemy(enemy, 3, true, true);
-              this.spawnFloater(SLOT_X.MELEE, 222, '換位碰撞 -3', 'break');
-              logs.push(`${enemy.name} 被拽至 MELEE 前排`);
-            }
-
-            // Wall Bounce CRASH!
-            if (card.wallBounceBonus && card.wallBounceBonus > 0) {
-              const eNode = this.enemySlotNodes.get(enemy.id);
-              if (eNode) {
-                eNode.classList.remove('wall-bounce');
-                void eNode.offsetWidth;
-                eNode.classList.add('wall-bounce');
-              }
-              this.damageEnemy(enemy, card.wallBounceBonus, true, true);
-              this.spawnComicSfx(SLOT_X[enemy.slot] + 20, 210, 'WALL BOUNCE! CRASH!');
+          this.damageEnemy(
+            targetEnemy,
+            perHitDmg + (hitIndex === 0 ? bonusBackstab : 0),
+            pierceShield,
+            false
+          );
+          this.incrementCombo(1);
+          if (hitIndex === 0) {
+            if (card.bleed) targetEnemy.bleed += card.bleed;
+            if (card.kaguneMark) targetEnemy.marked = true;
+            if (card.enterEnraged) ks.enragedTurns += card.enterEnraged;
+            if (card.wallBounceBonus) {
+              this.damageEnemy(targetEnemy, card.wallBounceBonus, true, true);
               if (card.refundEnergyOnBounce) {
                 ks.energy += card.refundEnergyOnBounce;
-                this.spawnFloater(ks.currentX, 200, `+${card.refundEnergyOnBounce} 能量返還`, 'buff');
+                this.crtStage.spawnFloater(killerEndX, 200, `+${card.refundEnergyOnBounce} 能量返還`, '#fde047', 22);
               }
-              this.triggerShake('hard');
               logs.push(`壁咚破甲真傷 -${card.wallBounceBonus} +1E`);
-            } else {
-              this.triggerShake(card.cutIn || hits > 1 ? 'hard' : 'soft');
             }
-
             if (card.cutIn) this.triggerYamoriMaskScream();
           }
         }
       }
-    } else if (card.onomatopoeia && card.type !== 'STATUS' && !card.isLeap) {
-      this.spawnComicSfx(ks.currentX, 260, card.onomatopoeia);
-    }
+    });
 
-    // 8. Heal on hit (Devour)
+    // Update Kaneki final combo position
+    ks.currentX = killerEndX;
+
+    // Post-choreography heal & RC evolution check
     if (card.healOnHit && card.healOnHit > 0) {
       const healed = this.healKiller(card.healOnHit);
       logs.push(`捕食 +${healed} HP`);
     }
-
-    // 9. RC Cells & Mid-Battle Kakuja Evolution!
-    if (card.rcGain && card.rcGain > 0) {
+    if (card.rcGain && card.rcGain > 0 && card.id !== 'kaneki_08') {
       ks.rcCells += card.rcGain;
-      this.spawnFloater(ks.currentX + 18, 196, `神力赫包 +${card.rcGain}`, 'rc');
-      if (ks.rcCells >= ks.rcThreshold && !ks.kakujaAwakened) {
-        await this.triggerKakujaEvolution();
-      }
+      this.crtStage.spawnFloater(ks.currentX + 18, 196, `神力赫包 +${card.rcGain}`, '#ff5a1f', 22);
+    }
+    if (ks.rcCells >= ks.rcThreshold && !ks.kakujaAwakened) {
+      await this.triggerKakujaEvolution();
     }
 
     if (logs.length > 0) this.showToast(`🩸 ${logs.join(' • ')}`);
@@ -1918,14 +1802,13 @@ export class SanctumStage {
   }
 
   private triggerYamoriMaskScream(): void {
-    // Relic 壁虎的面具: clear all enemy block & interrupt flashlight
     for (const e of this.enemies) {
       if (e.hp > 0) {
         e.block = 0;
         if (e.intentType === 'FLASHLIGHT_BLIND') e.stunned = true;
       }
     }
-    this.spawnComicSfx(SLOT_X.MID, 175, 'SCREAM!');
+    this.crtStage.spawnComicStamp(SLOT_X.MID, 175, 'SCREAM!', '#fde047', '#050408', 1.1);
     this.showToast('🎭 壁虎的面具發動！全敵護甲清零並打斷強光致盲！');
   }
 
@@ -1938,7 +1821,7 @@ export class SanctumStage {
     const ks = this.killerState;
     const prev = ks.hp;
     ks.hp = Math.min(ks.maxHp, ks.hp + amount);
-    this.spawnFloater(ks.currentX, 250, `捕食 +${amount} HP`, 'heal');
+    this.crtStage.spawnFloater(ks.currentX, 250, `捕食 +${amount} HP`, '#4ade80', 22);
     return ks.hp - prev > 0 ? ks.hp - prev : amount;
   }
 
@@ -1966,8 +1849,9 @@ export class SanctumStage {
     this.hand = this.hand.map(evolveCard);
     this.discardPile = this.discardPile.map(evolveCard);
 
-    this.syncKillerSpriteForm();
-    this.triggerFlash('gold');
+    this.syncCanvasUnits();
+    this.crtStage.triggerTint('#fde047', 0.35);
+    this.crtStage.triggerChroma(8);
     await this.playCutIn(
       '半赫者・吞噬神力覺醒！！',
       'KAKUJA AWAKENING • 全牌組蛻變為金色赫者巨刃！'
@@ -1977,15 +1861,12 @@ export class SanctumStage {
   private damageBarrier(amount: number): void {
     const wasAlive = this.barrierHp > 0;
     this.barrierHp = Math.max(0, this.barrierHp - amount);
-    this.spawnFloater(SLOT_X.BARRIER, 308, `-${amount}`, 'break');
-    if (this.barrierSlotNode) {
-      this.barrierSlotNode.classList.add('hit-flash');
-      window.setTimeout(() => this.barrierSlotNode?.classList.remove('hit-flash'), 160);
-    }
+    this.crtStage.flashBarrier();
+    this.crtStage.spawnFloater(SLOT_X.BARRIER, 308, `-${amount}`, '#fb923c', 26);
     if (wasAlive && this.barrierHp <= 0) {
+      this.crtStage.shatterBarrierVfx(SLOT_X.BARRIER);
       for (const e of this.enemies) if (e.hp > 0) e.vulnerable += 2;
-      this.triggerFlash('orange');
-      this.spawnFloater(SLOT_X.BARRIER, 258, '封鎖檻碎裂！全敵重傷', 'break');
+      this.crtStage.spawnFloater(SLOT_X.BARRIER, 258, '封鎖檻碎裂！全敵重傷', '#fde047', 22);
     }
   }
 
@@ -2004,20 +1885,14 @@ export class SanctumStage {
       remaining -= absorbed;
     }
     enemy.hp = Math.max(0, enemy.hp - remaining);
-    this.flashEnemy(enemy);
-    this.spawnFloater(
+    this.crtStage.flashEnemy(enemy.id);
+    this.crtStage.spawnFloater(
       SLOT_X[enemy.slot] + (Math.random() - 0.5) * 28,
       298 + (Math.random() - 0.5) * 22,
       `-${total}${vulnMult > 1 ? '!' : ''}`,
-      isTrueDmg ? 'true-dmg' : 'dmg'
+      isTrueDmg ? '#fde047' : '#fb7185',
+      isTrueDmg ? 28 : 25
     );
-  }
-
-  private flashEnemy(enemy: RuntimeEnemy): void {
-    const node = this.enemySlotNodes.get(enemy.id);
-    if (!node) return;
-    node.classList.add('hit-flash');
-    window.setTimeout(() => node.classList.remove('hit-flash'), 160);
   }
 
   private swapEnemyToMelee(target: RuntimeEnemy): void {
@@ -2043,73 +1918,11 @@ export class SanctumStage {
     return this.enemies.every((e) => e.hp <= 0);
   }
 
-  private spawnFloater(x: number, y: number, text: string, kind: string): void {
-    const el = document.createElement('div');
-    el.className = `floater ${kind}`;
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
-    el.textContent = text;
-    this.vfxLayerEl.appendChild(el);
-    window.setTimeout(() => el.remove(), 1150);
-  }
-
-  private spawnComicSfx(x: number, y: number, text: string): void {
-    const el = document.createElement('div');
-    el.className = 'comic-sfx';
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
-    el.textContent = text;
-    this.vfxLayerEl.appendChild(el);
-    window.setTimeout(() => el.remove(), 780);
-  }
-
-  private spawnCrossSpark(x: number, y: number, color: string, size: number): void {
-    const el = document.createElement('div');
-    el.className = 'cross-spark';
-    el.style.left = `${x}px`;
-    el.style.top = `${y}px`;
-    el.innerHTML = `
-      <svg width="${size}" height="${size}" viewBox="0 0 100 100">
-        <polygon points="50,0 59,41 100,50 59,59 50,100 41,59 0,50 41,41"
-                 fill="${color}" stroke="#07060a" stroke-width="5"/>
-        <polygon points="50,18 55,45 82,50 55,55 50,82 45,55 18,50 45,45" fill="#fff"/>
-      </svg>
-    `;
-    this.vfxLayerEl.appendChild(el);
-    window.setTimeout(() => el.remove(), 340);
-  }
-
-  private triggerFlash(kind: 'crimson' | 'orange' | 'gold'): void {
-    const el = document.createElement('div');
-    el.className = `stage-flash flash-${kind}`;
-    this.stageEl.appendChild(el);
-    window.setTimeout(() => el.remove(), 750);
-  }
-
-  private triggerShake(intensity: 'soft' | 'hard'): void {
-    const cls = intensity === 'hard' ? 'shake-hard' : 'shake-soft';
-    this.stageEl.classList.remove('shake-soft', 'shake-hard');
-    void this.stageEl.offsetWidth;
-    this.stageEl.classList.add(cls);
-    window.setTimeout(() => this.stageEl.classList.remove(cls), 420);
-  }
-
   private showToast(msg: string): void {
     this.toastEl.textContent = msg;
     this.toastEl.classList.add('show');
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('show'), 3400);
-  }
-
-  private onDiscreteFrame(frame: number): void {
-    for (const target of this.breathingTargets) {
-      const f = (frame + target.phase) % 12;
-      const sy = 1 + (BREATHE_Y[f] - 1) * target.amp;
-      const sx = 1 + (BREATHE_X[f] - 1) * target.amp;
-      target.el.style.transform = `scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
-    }
-    this.fpsTextEl.textContent = `12F ${String(frame + 1).padStart(2, '0')}`;
-    this.fpsDotEl.classList.toggle('pulse', frame % 2 === 0);
   }
 
   private hpPct(hp: number, maxHp: number): number {
